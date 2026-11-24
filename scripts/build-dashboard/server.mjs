@@ -150,7 +150,7 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
           job.output=job.latestOutput;
           if(config.lensArchivePath)job.archiveOutput=path.resolve(config.lensArchivePath,job.id);
         }
-        job.summary = job.product === 'lens' ? '보호 빌드·EXE 서명 검증·ZIP 구조 확인 완료. 실제 화면 확인은 별도입니다.' : '설치/제거 EXE 게시 완료. API 설정은 인스톨러에 내장되어 있습니다.';
+        job.summary = job.product === 'lens' ? '보호 빌드·EXE/DLL 서명 검증·ZIP 구조 확인 완료. 실제 화면 확인은 별도입니다.' : '설치/제거 EXE 서명 검증·게시 완료. API 설정은 인스톨러에 내장되어 있습니다.';
       } else {
         // The runner keeps normal sandboxing and automatic approval review enabled.
         // Source/Git/Notion operations are authorized by the corresponding dashboard button.

@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidateSet('lens','installer')][string]$Product,
     [Parameter(Mandatory)][string]$LensRoot,
@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$signingScript = Join-Path $PSScriptRoot 'signing.ps1'
+. $signingScript
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
 if (-not $WorkRoot) { $WorkRoot = $LensRoot }
 $allowed = [IO.Path]::GetFullPath((Join-Path $WorkRoot 'artifacts/dashboard')) + [IO.Path]::DirectorySeparatorChar
@@ -17,7 +19,7 @@ New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
 function Publish-Installer {
     Write-Output 'STAGE: installer'
     $script:installerCandidate = $null
-    & (Join-Path $InstallerRoot 'scripts/publish.ps1') 6>&1 | ForEach-Object {
+    & (Join-Path $InstallerRoot 'scripts/publish.ps1') -KeyAlias $KeyAlias -SigningScriptPath $signingScript 6>&1 | ForEach-Object {
         $line = "$_"
         Write-Output $line
         if ($line -match '^Clean output for this run: (.+)$') { $script:installerCandidate = $Matches[1].Trim() }
@@ -49,7 +51,13 @@ if ($Product -eq 'installer') {
     Write-Output "RESULT: $destination"
     exit 0
 }
+$uninstallerSource = Join-Path $InstallerRoot 'publish/LensUnInstaller.exe'
+if (-not (Test-Path -LiteralPath $uninstallerSource -PathType Leaf) -or
+    (Get-Item -LiteralPath $uninstallerSource).Length -eq 0) {
+    throw 'Missing or empty LensUnInstaller.exe. Build LENS Installer first, then retry the LENS build.'
+}
 Write-Output 'STAGE: protected-build'
+$null = Assert-ReleaseSignature -Path $uninstallerSource -RequireTimestamp
 $candidate = $null
 & (Join-Path $LensRoot 'scripts/publish-protected.ps1') | ForEach-Object {
     Write-Output $_
@@ -57,23 +65,45 @@ $candidate = $null
 }
 if (-not $candidate) { throw 'Protected build did not report a completed candidate.' }
 $candidate = [IO.Path]::GetFullPath($candidate)
-$protectionRoot = [IO.Path]::GetFullPath((Join-Path $LensRoot 'artifacts/protection')) + [IO.Path]::DirectorySeparatorChar
+$storageHelper = Join-Path $LensRoot 'scripts/BuildArtifactStorage.ps1'
+if (Test-Path -LiteralPath $storageHelper) {
+    . $storageHelper
+    $protectionRoot = [IO.Path]::GetFullPath((Join-Path (Get-BuildStorageRoot $LensRoot) 'protection')) + [IO.Path]::DirectorySeparatorChar
+} else {
+    $protectionRoot = [IO.Path]::GetFullPath((Join-Path $LensRoot 'artifacts/protection')) + [IO.Path]::DirectorySeparatorChar
+}
 if (-not $candidate.StartsWith($protectionRoot, [StringComparison]::OrdinalIgnoreCase) -or
     (Split-Path $candidate -Leaf) -ne 'unsigned-candidate') { throw 'Invalid protected candidate path.' }
 $release = Join-Path $OutputRoot 'SiriusLens'
 if (Test-Path -LiteralPath $release) { throw 'Release folder already exists; refusing overwrite.' }
+$releaseCreated = $false
+$packageCompleted = $false
+$zipStarted = $false
+try {
 New-Item -ItemType Directory -Path $release | Out-Null
+$releaseCreated = $true
 Get-ChildItem -LiteralPath $candidate -Force | Copy-Item -Destination $release -Recurse
+$uninstaller = Join-Path $release 'LensUnInstaller.exe'
+Copy-Item -LiteralPath $uninstallerSource -Destination $uninstaller -Force
+if ((Get-FileHash -LiteralPath $uninstaller).Hash -ne (Get-FileHash -LiteralPath $uninstallerSource).Hash) {
+    throw 'Bundled LensUnInstaller.exe does not match the published installer.'
+}
 $exe = Join-Path $release 'SiriusLens.App.exe'
 Write-Output 'STAGE: signing'
-& smctl sign --dynamic-auth --keypair-alias $KeyAlias --input $exe
-if ($LASTEXITCODE -ne 0) { throw 'Signing failed. ZIP was not created.' }
-$signature = Get-AuthenticodeSignature -LiteralPath $exe
-if ($signature.Status -ne 'Valid') { throw "Signature verification failed: $($signature.Status). ZIP was not created." }
-# Signing changes EXE bytes. Refresh the copied manifest, retaining its UI-validation limitations.
+$signatures = @(Get-ChildItem -LiteralPath $release -Recurse -File | Where-Object {
+    $_.Extension -in @('.exe', '.dll', '.pyd', '.ps1')
+} | Sort-Object FullName | ForEach-Object {
+    Invoke-ReleaseSigning -Path $_.FullName -KeyAlias $KeyAlias
+})
+Assert-ReleaseSignatureRecords -Records $signatures
+$signature = Assert-ReleaseSignature -Path $exe -RequireTimestamp
+# Signing changes binary bytes. Refresh the copied manifest, retaining its UI-validation limitations.
 $manifestPath = Join-Path $release 'protection-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $manifest.Signed = $true
+$manifest | Add-Member -NotePropertyName SignatureVerification -NotePropertyValue @($signatures | ForEach-Object {
+    [ordered]@{ Path=$_.Path.Substring($release.Length + 1).Replace('\','/'); Status=$_.Status; CertificateThumbprint=$_.CertificateThumbprint; Timestamped=$_.Timestamped; Sha256=$_.Sha256 }
+}) -Force
 $manifest.Kind = 'signed-validation-candidate'
 $manifest.Remaining = @($manifest.Remaining | Where-Object { $_ -ne 'signing certificate and signed artifact verification' })
 $manifest.Files = @(Get-ChildItem -LiteralPath $release -File -Recurse | Where-Object FullName -NE $manifestPath | ForEach-Object {
@@ -84,16 +114,50 @@ Write-Output 'STAGE: zip'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $LensRoot 'src/SiriusLens.App/SiriusLens.App.csproj') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid product version.' }
 $zip = Join-Path $OutputRoot "SiriusLens-v$version.zip"
+if (Test-Path -LiteralPath $zip) { throw 'ZIP already exists; refusing overwrite.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipStarted = $true
 [IO.Compression.ZipFile]::CreateFromDirectory($release, $zip, [IO.Compression.CompressionLevel]::Optimal, $true)
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
     $entries = @($archive.Entries.FullName | ForEach-Object { $_.Replace('\','/') })
     if (-not ($entries -contains 'SiriusLens/SiriusLens.App.exe') -or
+        -not ($entries -contains 'SiriusLens/LensUnInstaller.exe') -or
         @($entries | Where-Object { -not $_.StartsWith('SiriusLens/') }).Count -gt 0) { throw 'Invalid ZIP root layout.' }
+    $entryByName = @{}
+    foreach ($zipEntry in $archive.Entries) {
+        $normalized = $zipEntry.FullName.Replace('\','/')
+        if ($entryByName.ContainsKey($normalized)) { throw "Duplicate ZIP entry: $normalized" }
+        $entryByName[$normalized] = $zipEntry
+    }
+    foreach ($record in $signatures) {
+        $relative = $record.Path.Substring($release.Length + 1).Replace('\','/')
+        $entry = $entryByName["SiriusLens/$relative"]
+        if (-not $entry) { throw "Signed binary missing from ZIP: $relative" }
+        $stream = $entry.Open()
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
+        finally { $stream.Dispose(); $sha.Dispose() }
+        if ($hash -ne $record.Sha256) { throw "ZIP binary differs from verified signature: $relative" }
+    }
 } finally { $archive.Dispose() }
 [ordered]@{ Product='LENS'; Version=$version; SourceCandidate=$candidate; SignedExe=$exe;
-    CertificateThumbprint=$signature.SignerCertificate.Thumbprint; Zip=$zip; Sha256=(Get-FileHash -LiteralPath $zip).Hash;
+    CertificateThumbprint=$signature.SignerCertificate.Thumbprint; Signatures=$manifest.SignatureVerification; Zip=$zip; Sha256=(Get-FileHash -LiteralPath $zip).Hash;
     RealUiValidated=$false; CreatedAt=(Get-Date).ToUniversalTime().ToString('o')
-} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputRoot 'package.json') -Encoding utf8
+} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputRoot 'package.json') -Encoding utf8
+$packageCompleted = $true
 Write-Output "RESULT: $zip"
+} finally {
+    if (Test-Path -LiteralPath $storageHelper) {
+        try { Remove-ProtectedBuildIntermediates $LensRoot (Get-BuildStorageRoot $LensRoot) (Split-Path $candidate -Parent) -RemoveCandidate }
+        catch { Write-Warning "Build cleanup skipped: $_" }
+    }
+    if (-not $packageCompleted -and $releaseCreated) {
+        $fullRelease = [IO.Path]::GetFullPath($release)
+        if ((Split-Path $fullRelease -Parent) -eq [IO.Path]::GetFullPath($OutputRoot) -and (Split-Path $fullRelease -Leaf) -eq 'SiriusLens') {
+            $links = @(Get-Item -LiteralPath $fullRelease -Force; Get-ChildItem -LiteralPath $fullRelease -Recurse -Force) | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }
+            if (-not $links) { Remove-Item -LiteralPath $fullRelease -Recurse -Force }
+        }
+        if ($zipStarted -and (Test-Path -LiteralPath $zip) -and (Split-Path ([IO.Path]::GetFullPath($zip)) -Parent) -eq [IO.Path]::GetFullPath($OutputRoot)) { Remove-Item -LiteralPath $zip -Force }
+    }
+}
