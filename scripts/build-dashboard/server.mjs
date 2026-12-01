@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {saveVersionDescription} from './version-description.mjs';
 import {createAccountService} from './account.mjs';
 import {createRecordEdits,releaseKey} from './record-edits.mjs';
 import {validateRepository} from './repositories.mjs';
@@ -167,6 +168,7 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
             const result = JSON.parse(await readFile(outputFile,'utf8'));
             job.summary=result.summary; job.taskUrl=result.taskUrl; job.versionUrl=result.versionUrl;
             job.agentCompleted=result.completed;
+            job.releaseTitle=result.releaseTitle; job.releaseDescription=result.releaseDescription;
             if (result.commit && /^[a-f0-9]{40}$/.test(result.commit)) job.commit=result.commit;
           } catch {}
         }
@@ -179,6 +181,7 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
           if (current.version !== job.options.version || current.changes) throw new Error('버전 변경 후 소스 상태를 확인해야 합니다.');
         }
       }
+      await saveVersionDescription(job, recordEdits);
       job.status='succeeded';
     } catch(error) {
       job.status = job.commit ? 'partial' : 'failed';
