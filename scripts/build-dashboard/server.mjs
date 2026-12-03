@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {capturePushTarget, pushVerifiedJob} from './remote-push.mjs';
 import {saveVersionDescription} from './version-description.mjs';
 import {createAccountService} from './account.mjs';
 import {createRecordEdits,releaseKey} from './record-edits.mjs';
@@ -8,9 +9,11 @@ import { readFile, writeFile, mkdir, rename, readdir, access } from 'node:fs/pro
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isUpgrade, makePrompt } from './workflow.mjs';
+import { isUpgrade, makePrompt, resolveAgentSettings, resolveVersionPlan } from './workflow.mjs';
+import { ensureVersionTag, createVersionRecord, mergeVersionRecords } from './version-tag.mjs';
+import { createProgressReader } from './progress.mjs';
 import { promoteLensPackage } from './latest-package.mjs';
-import { resolveCodexCommand } from './codex-command.mjs';
+import { resolveCodexCommand, codexEnvironment } from './codex-command.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const dashboardRoot = path.resolve(here, '../..');
@@ -19,9 +22,10 @@ export const lensRoot = path.resolve(defaultConfig.lensPath);
 const now = () => new Date().toISOString();
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 export async function run(command, args, { cwd, input, onData = () => {}, onSpawn = () => {}, timeout = 7200000 } = {}) {
+  const isCodex = /(?:^|[\\/])codex(?:\.exe)?$/i.test(command);
   if (/^codex(?:\.exe)?$/i.test(command)) command = await resolveCodexCommand();
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe'] });
+    const child = spawn(command, args, { cwd, env: isCodex ? codexEnvironment() : process.env, windowsHide: true, shell: false, stdio: ['pipe','pipe','pipe'] });
     onSpawn(child.pid);
     let output = '', timedOut = false;
     const timer = setTimeout(() => {
@@ -104,7 +108,9 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
   async function perform(job) {
     const folder = path.join(dataRoot,job.id), repo = job.repo || (job.product === 'lens' ? lensRoot : config.installerPath);
     let log = '';
+    const readProgress = createProgressReader(job);
     const opts = {cwd:repo, onData:text=>{
+      readProgress(text);
       log=(log+text).slice(-180000); job.log=log;
       const stage=[...log.matchAll(/^STAGE: (.+)\r?$/gm)].at(-1)?.[1].trim();
       const stages={installer:'설치·제거 파일 빌드 중', 'protected-build':'보호 빌드 및 회귀 검증 중',signing:'EXE 서명·검증 중 · 인증 요청을 확인하세요',zip:'SiriusLens 폴더 ZIP 압축 중'};
@@ -112,7 +118,9 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
     },
       onSpawn:pid=>{job.childPid=pid;void persist(job).catch(()=>{});}};
     try {
-      if (job.action === 'connect') {
+      if (job.localCompleted) {
+        job.summary='로컬 작업 완료 · 원격 푸시만 재시도 중';
+      } else if (job.action === 'connect') {
         let registered = false;
         let existing;
         try { existing=await execute(config.codexCommand,['mcp','get','lens-notion','--json'],{...opts,timeout:15000}); } catch {}
@@ -166,13 +174,14 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
           if (head !== job.baseHead) job.commit = head;
           try {
             const result = JSON.parse(await readFile(outputFile,'utf8'));
-            job.summary=result.summary; job.taskUrl=result.taskUrl; job.versionUrl=result.versionUrl;
+            job.summary=result.summary; job.taskUrl=result.taskUrl; job.versionUrl=result.versionUrl; job.nextBetaUrl=result.nextBetaUrl;
             job.agentCompleted=result.completed;
             job.releaseTitle=result.releaseTitle; job.releaseDescription=result.releaseDescription;
             if (result.commit && /^[a-f0-9]{40}$/.test(result.commit)) job.commit=result.commit;
           } catch {}
         }
         if (!job.agentCompleted) throw new Error(job.summary || '작업 완료를 확인하지 못했습니다. 실행 기록을 확인하세요.');
+        if (job.nextBetaVersion && !job.nextBetaUrl) throw new Error('다음 베타 버전 생성 결과 링크가 누락되었습니다. Notion 재연결로 다시 확인하세요.');
         if (!job.commit || !job.taskUrl || !job.versionUrl) throw new Error('커밋 또는 Notion 결과 링크가 누락되었습니다.');
         if (job.action === 'sync' ? job.commit !== job.existingCommit : job.commit === job.baseHead || job.commit !== await git(repo,['rev-parse','HEAD'])) throw new Error('요청한 작업의 커밋을 확인할 수 없습니다. Git 기록을 확인하세요.');
         await git(repo,['cat-file','-e',`${job.commit}^{commit}`]);
@@ -180,8 +189,36 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
           const current = await inspect(job.product);
           if (current.version !== job.options.version || current.changes) throw new Error('버전 변경 후 소스 상태를 확인해야 합니다.');
         }
+        if (job.action === 'commit' && (await inspect(job.product)).version !== job.currentVersion) throw new Error('일반 커밋에서 소스 버전이 변경되었습니다. 버전 업그레이드는 별도 작업으로만 허용됩니다.');
+        const versionTag = await ensureVersionTag(job, repo, git);
+        if (versionTag) {
+          job.versionTag = versionTag;
+          job.releaseRecord = await createVersionRecord(job, repo, git);
+          job.summary += ` · Git 태그 ${versionTag} 생성·확인 완료 (로컬)`;
+        }
       }
-      await saveVersionDescription(job, recordEdits);
+      if (!job.localCompleted) {
+        await saveVersionDescription(job, recordEdits);
+        if (job.product === 'lens' && (job.action === 'version' || (job.action === 'sync' && job.versionWorkflow)) && config.lensConfirmedVersion && isUpgrade(job.options.version,config.lensConfirmedVersion)) {
+          const saved=JSON.parse(await readFile(configFile,'utf8'));
+          saved.lensConfirmedVersion=job.options.version;
+          await writeFile(configFile+'.tmp',JSON.stringify(saved,null,2)+'\n');
+          await rename(configFile+'.tmp',configFile);
+          config.lensConfirmedVersion=job.options.version;
+        }
+      }
+      if (['commit','version','sync'].includes(job.action)) {
+        job.localCompleted=true; job.pushStatus='pending';
+        await persist(job);
+        try {
+          job.pushedRefs=await pushVerifiedJob(job,repo,(cwd,args)=>run('git',args,{cwd,timeout:120000,onData:opts.onData}).then(v=>v.trim()));
+          job.pushStatus='succeeded';
+          job.summary += ' · 원격 반영 확인 완료';
+        } catch(error) {
+          job.pushStatus='failed';
+          throw new Error('로컬 커밋·Notion 완료 / 원격 푸시 실패. 푸시만 재시도하세요. '+error.message);
+        }
+      }
       job.status='succeeded';
     } catch(error) {
       job.status = job.commit ? 'partial' : 'failed';
@@ -199,22 +236,26 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
     if (active||linking) throw new Error('작업 또는 프로젝트 연결이 진행 중입니다.');
     if (state.error) throw new Error(state.error);
     const options = {version:String(body.version || '').trim(), assignee:String(body.assignee || '').slice(0,150), issues:String(body.issues || '').slice(0,2000)};
-    if (body.action === 'version' && (!isUpgrade(options.version,state.version) || state.changes)) throw new Error('버전 업그레이드는 변경 사항을 먼저 커밋한 뒤, 현재보다 높은 x.y.z 버전으로 실행하세요.');
+    if (body.action === 'version' && (!isUpgrade(options.version,body.product === 'lens' ? (config.lensConfirmedVersion || state.version) : state.version) || state.changes)) throw new Error('버전 업그레이드는 변경 사항을 먼저 커밋한 뒤, 현재보다 높은 x.y.z 버전으로 실행하세요.');
     if (body.action === 'commit' && !state.changes) throw new Error('커밋할 변경 사항이 없습니다.');
     const original = body.action === 'sync' ? jobs.find(j=>j.id===body.jobId && j.commit && j.product===body.product) : null;
     if (body.action === 'sync' && !original) throw new Error('재연결할 기존 커밋을 찾을 수 없습니다.');
     if(original?.repo&&path.resolve(original.repo)!==path.resolve(state.repo|| (body.product==='lens'?lensRoot:config.installerPath)))throw new Error('이 작업의 원래 저장소를 다시 연결한 뒤 Notion 재시도를 진행하세요.');
+    if (original?.localCompleted && original.pushStatus==='succeeded') throw new Error('이미 원격 푸시가 완료된 작업입니다.');
     const agentAction=['commit','version','sync'].includes(body.action);
-    const model=String(body.model ?? original?.model ?? '').trim();
-    const effort=String(body.effort ?? original?.effort ?? 'low');
+    const {model,effort,versionWorkflow}=resolveAgentSettings(body,original);
     if(agentAction && (model && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(model) || !['low','medium','high','xhigh'].includes(effort))) throw new Error('모델 이름 또는 추론 강도를 확인하세요.');
     const lensState=agentAction && body.product==='installer' ? await inspect('lens') : state;
     if(agentAction && (!lensState.version || lensState.error)) throw new Error('Notion에 연결할 LENS 버전을 확인할 수 없습니다.');
-    const notionVersion=original?.notionVersion || (body.product==='installer' ? lensState.version : options.version || state.version);
+    const versionPlan=agentAction ? resolveVersionPlan(body,original,lensState.version,config.lensConfirmedVersion) : {};
+    if (active||linking) throw new Error('작업 또는 프로젝트 연결이 진행 중입니다.');
+    const pushTarget=original ? original.pushTarget : agentAction ? await capturePushTarget(state.repo || (body.product==='lens'?lensRoot:config.installerPath),state.branch,git) : undefined;
     if (active||linking) throw new Error('작업 또는 프로젝트 연결이 진행 중입니다.');
     const job = {id:randomUUID(),product:body.product,action:body.action,options,status:'running',startedAt:now(),
-      ...(agentAction ? {model,effort,notionVersion,workStartedAt:original?.workStartedAt || original?.startedAt || now()} : {}),
+      ...(agentAction ? {model,effort,versionWorkflow,...versionPlan,workStartedAt:original?.workStartedAt || original?.startedAt || now()} : {}),
       repo:state.repo || (body.product==='lens'?lensRoot:config.installerPath),
+      pushTarget,
+      ...(original?.localCompleted ? {localCompleted:true,taskUrl:original.taskUrl,versionUrl:original.versionUrl,nextBetaUrl:original.nextBetaUrl,versionTag:original.versionTag,releaseRecord:original.releaseRecord} : {}),
       baseHead:state.head,currentVersion:state.version,summary:'작업을 시작합니다.',log:'',
       ...(original ? {existingCommit:original.commit,commit:original.commit,originJob:original.id,options:original.options} : {})};
     active=job; jobs.unshift(job);
@@ -236,7 +277,11 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
       if(req.method==='GET'&&url.pathname==='/api/account')return reply(200,await accounts.read());
       if (req.method === 'GET' && url.pathname === '/api/state') {
         const products = await Promise.all(['lens','installer'].map(inspect));
-        const releases = JSON.parse(await readFile(path.join(here,'releases.json'),'utf8'));
+        for (const product of products) if(product.id === 'lens' && config.lensConfirmedVersion) {
+          product.sourceVersion=product.version;
+          product.version=config.lensConfirmedVersion;
+        }
+        const releases = mergeVersionRecords(JSON.parse(await readFile(path.join(here,'releases.json'),'utf8')), jobs);
         return reply(200,{token,products,releases,recordEdits:await recordEdits.read(),active:active?.id,notion:config.notion,jobs:jobs.map(({log,...job})=>job),
           builds:jobs.filter(j=>j.action==='build').map(({log,...job})=>job)});
       }
@@ -281,7 +326,7 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
           return reply(200,await accounts.start());
         }
         if(url.pathname==='/api/records/edit'){
-          const releases=JSON.parse(await readFile(path.join(here,'releases.json'),'utf8'));
+          const releases=mergeVersionRecords(JSON.parse(await readFile(path.join(here,'releases.json'),'utf8')), jobs);
           await recordEdits.save(body,[...releases.map(releaseKey),...jobs.filter(j=>j.action==='build'&&j.status!=='running').map(j=>'build:'+j.id)]);
           return reply(200,{ok:true});
         }

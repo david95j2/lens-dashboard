@@ -1,9 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,access} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,access,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {dashboardRoot as lensRoot} from '../server.mjs';
-import {promoteLensPackage} from '../latest-package.mjs';
+import {promoteLensPackage,protectedBuildRoot} from '../latest-package.mjs';
+
+test('repository-local protected output is archived and only the verified owned run is cleaned', {skip:process.platform!=='win32'}, async()=>{
+  const {repo,job}=await fixture(),source=await job('external','package');
+  const protection=protectedBuildRoot(repo),run=path.join(protection,'20260101-000001-abcdef12');
+  const archive=path.join(repo,'test-archive');
+  try {
+    await mkdir(path.join(run,'unsigned-candidate'),{recursive:true});
+    await mkdir(path.join(run,'private'),{recursive:true});
+    await writeFile(path.join(run,'.lens-build-owner'),repo);
+    await writeFile(path.join(run,'private/mapping.xml'),'<map/>');
+    await writeFile(path.join(source,'package.json'),JSON.stringify({SourceCandidate:path.join(run,'unsigned-candidate')}));
+    await promoteLensPackage(repo,source,path.join(source,'SiriusLens.zip'),{jobId:'external'},archive);
+    assert.equal(await readFile(path.join(archive,'external/private-diagnostics/mapping.xml'),'utf8'),'<map/>');
+    await assert.rejects(access(run));
+    assert.equal(await readFile(path.join(repo,'publish/SiriusLens.zip'),'utf8'),'package');
+  } finally {
+    const ownedRoot=path.dirname(protection);
+    if(ownedRoot===path.join(repo,'artifacts','build-work') && protection===protectedBuildRoot(repo))
+      await rm(ownedRoot,{recursive:true,force:true});
+  }
+});
 
 async function fixture(){
   const repo=await mkdtemp(path.join(lensRoot,'artifacts/dashboard-publish-test-'));

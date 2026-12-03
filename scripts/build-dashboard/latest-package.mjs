@@ -1,6 +1,11 @@
 import { cp, mkdir, readFile, writeFile, rename, lstat, rm } from 'node:fs/promises';
 import path from 'node:path';
 
+// Matches scripts/BuildArtifactStorage.ps1; do not trust a root supplied by package.json.
+export function protectedBuildRoot(repo) {
+  return path.resolve(repo,'artifacts','build-work','protection');
+}
+
 async function exists(target) {
   try { return await lstat(target); } catch(error) { if(error.code==='ENOENT')return null; throw error; }
 }
@@ -26,9 +31,18 @@ export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoo
   if(packageInfo.SourceCandidate) {
     const candidate=path.resolve(packageInfo.SourceCandidate);
     protectedRun=path.dirname(candidate);
-    const protection=path.join(root,'artifacts','protection');
-    if(path.basename(candidate)!=='unsigned-candidate' || path.dirname(protectedRun)!==protection)
+    const protection=path.dirname(protectedRun);
+    const allowedRoots=[path.join(root,'artifacts','protection'),protectedBuildRoot(root)];
+    if(path.basename(candidate)!=='unsigned-candidate' || !allowedRoots.includes(protection))
       throw new Error('Refusing to clean an unexpected protected build path.');
+    if(protection===protectedBuildRoot(root)) {
+      if(!/^\d{8}-\d{6}-[a-f0-9]{8}$/.test(path.basename(protectedRun)) ||
+         path.resolve(await readFile(path.join(protectedRun,'.lens-build-owner'),'utf8'))!==root)
+        throw new Error('Protected build ownership could not be verified.');
+      for(let parent=protection;parent!==path.dirname(parent);parent=path.dirname(parent)) {
+        if((await lstat(parent)).isSymbolicLink())throw new Error('Refusing linked external build storage.');
+      }
+    }
     for(const target of [protection,protectedRun]) {
       const stat=await lstat(target);
       if(stat.isSymbolicLink() || !stat.isDirectory())throw new Error('Refusing to clean linked protected build paths.');

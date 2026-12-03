@@ -1,5 +1,13 @@
 [
   {
+    "product": "lens",
+    "date": "2026-10-22",
+    "version": "1.0.3",
+    "summary": "버전 1.0.3 및 다국어 업데이트 이력 반영",
+    "note": "버전 업그레이드 및 로컬 Git 태그 생성. 실제 배포 완료를 의미하지 않습니다.",
+    "referenceCommit": "3c503420a2edcdaebef69c078a51c539db4f1388"
+  },
+  {
     "date": "2026-10-19",
     "version": "1.0.2",
     "summary": "결함 편집 오류 수정 · 인증 화면 버전 표시",

@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {resolveCodexCommand} from './codex-command.mjs';
+import {resolveCodexCommand,codexEnvironment} from './codex-command.mjs';
 
 export function safeAccount(account, limits) {
   const buckets=Object.values(limits?.rateLimitsByLimitId||{});
@@ -12,7 +12,7 @@ export function safeAccount(account, limits) {
 }
 async function client(command,onNotice=()=>{}) {
   const exe=/^codex(?:\.exe)?$/i.test(command)?await resolveCodexCommand():command;
-  const child=spawn(exe,['app-server'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+  const child=spawn(exe,['app-server'],{env:codexEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
   let seq=0;const pending=new Map();
   const stop=()=>{for(const p of pending.values()){clearTimeout(p.timer);p.reject(new Error('Codex 연결이 종료되었습니다.'));}pending.clear();};
   child.on('error',stop);child.on('exit',stop);child.stderr.resume();

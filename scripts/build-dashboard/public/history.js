@@ -43,3 +43,14 @@ export function selectJobs(jobs, status = 'all', order = 'newest') {
       return (order === 'oldest' ? 1 : -1) * (aTime - bTime);
     });
 }
+export function notionPageUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || !/(^|\.)notion\.(so|com)$/.test(url.hostname) || url.username || url.password) return null;
+    if (url.hostname === 'app.notion.com' && /^\/[0-9a-f-]{32,36}\/?$/i.test(url.pathname))
+      url.pathname = `/p/${url.pathname.slice(1).replace(/\/$/, '')}`;
+    return url.href;
+  } catch { return null; }
+}
+
+export function hasWorkFolder(job) { return job.action !== 'commit'; }

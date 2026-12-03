@@ -12,6 +12,7 @@ a{color:var(--ink);text-underline-offset:4px}small{color:var(--muted)}[hidden]{d
 .product-top{display:flex;gap:14px;align-items:center}.product-title{flex:1;min-width:0}.product h2{font-size:25px}.version{font-size:15px;color:var(--muted)}
 .product-icon{width:44px;height:44px;flex-shrink:0;display:grid;place-items:center;border-radius:7px;background:#161719;color:white;overflow:hidden}.product-icon img{width:100%;height:100%;object-fit:contain}.installer-wordmark{font-size:13px;font-weight:800;text-align:center;line-height:1.2}.installer-wordmark small{display:block;font-size:7px;color:#fff}
 .change-count{font-size:12px;padding:5px 12px;border:1px solid var(--line);border-radius:20px;white-space:nowrap;background:var(--bg)}
+.change-count.has-changes{background:#FFF7DB;color:#855B00;border-color:#EED48A}
 .product-actions{display:grid;grid-template-columns:.8fr 1.2fr 1.2fr;gap:10px;border-top:1px solid var(--line);padding-top:24px;margin-top:22px}
 .action-reason{font-size:12px;color:var(--muted);margin:14px 0 0;min-height:20px}
 .current,.releases{margin-top:24px}.section-title{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}.section-title a{font-size:13px}
@@ -35,6 +36,7 @@ a{color:var(--ink);text-underline-offset:4px}small{color:var(--muted)}[hidden]{d
 #notice{padding:14px 18px;margin-bottom:20px;border:1px solid #e4c6b8;background:#fff5ed;color:#813f1c;border-radius:7px;font-size:14px}
 footer{font-size:12px;color:var(--muted);margin-top:26px}
 dialog{width:min(620px,92vw);max-height:90vh;padding:30px;background:white;color:var(--ink);border:1px solid #cdd0d5;border-radius:12px;box-shadow:0 20px 70px #0002}
+dialog#log-panel{width:min(1000px,92vw);margin:auto;padding:28px;border:1px solid var(--line)}dialog#log-panel #log{max-height:60vh;font-size:14px}dialog#log-panel #log-summary{font-size:16px}
 dialog::backdrop{background:#16171955}.dialog-head{display:flex;justify-content:space-between;align-items:center;gap:20px}.icon{font-size:25px;min-height:32px;padding:0 8px;background:none;color:var(--ink);border:0}.icon:hover:not(:disabled){background:var(--soft)}
 dialog p{font-size:14px;line-height:1.8;color:var(--muted)}label{display:block;font-size:13px;font-weight:600;margin:20px 0}label small{margin-left:6px;font-weight:400}
 input,select,textarea{display:block;width:100%;padding:11px 12px;margin-top:8px;background:#fff;border:1px solid #c7cbd1;border-radius:6px;color:var(--ink);font:14px "Segoe UI","Malgun Gothic",sans-serif}
@@ -57,6 +59,11 @@ input,select,textarea{display:block;width:100%;padding:11px 12px;margin-top:8px;
 .record-toolbar #record-order{background:transparent;color:var(--muted);border:0;padding:10px 4px;font-weight:500}
 .record-toolbar #record-order:hover{background:var(--soft);color:var(--ink)}
 .build-record{padding-right:200px}
+#builds .record-title-row{flex-wrap:nowrap;min-width:0}
+#builds .record-title-row h3{min-width:0;flex:0 1 auto}
+#builds .record-title-row .record-tag{flex-shrink:0}
+#builds .history-ellipsis,#jobs .info > .history-ellipsis,#current-job .info > .history-ellipsis{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#current-job .info{min-width:0;max-width:100%;overflow:hidden}
 .build-icon-actions{position:absolute;right:0;top:50%;transform:translateY(-50%);display:flex;align-items:center;gap:6px}
 .build-icon-actions .record-edit,.build-icon-actions .record-file-icon{position:static;transform:none;margin:0;padding:8px;width:40px;height:40px;min-height:40px;border:0;background:transparent}
 .build-icon-actions img{display:block;width:24px;height:24px}
@@ -69,6 +76,10 @@ button,input,select,textarea,.common-settings select,.job-actions button,.job-ac
 .job strong,.release-body h3{font-size:18px}.version{font-size:16px}h2{font-size:24px}h3{font-size:18px}pre{font-size:14px}
 .release-meta .record-product{font-size:15px}
 .release-meta .version{font-size:18px}
+.workflow-stages{display:flex;flex-wrap:wrap;gap:10px;list-style:none;padding:0;margin:16px 0}
+.workflow-stages li{padding:8px 12px;border:1px solid #d5d8dd;border-radius:6px;color:#596270;font-size:15px}
+.workflow-stages li[aria-current="step"]{background:#171819;color:#fff;border-color:#171819;font-weight:700}
+.commit-progress{overflow-wrap:anywhere;font-size:15px;color:#46515f}
 .release-meta time{font-size:16px}
 .product-icon{width:56px;height:56px}.installer-wordmark{font-size:16px}.installer-wordmark small{font-size:9px}
 .product-name-row{display:flex;align-items:center;gap:8px}.product-name-row h2{min-width:0}

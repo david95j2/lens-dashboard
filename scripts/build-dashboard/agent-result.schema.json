@@ -7,6 +7,7 @@
     "commit",
     "taskUrl",
     "versionUrl",
+    "nextBetaUrl",
     "releaseTitle",
     "releaseDescription"
   ],
@@ -24,6 +25,9 @@
       "type": "string"
     },
     "versionUrl": {
+      "type": "string"
+    },
+    "nextBetaUrl": {
       "type": "string"
     },
     "releaseTitle": {
