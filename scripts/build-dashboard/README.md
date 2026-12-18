@@ -25,7 +25,7 @@
 ## 빌드
 
 - LENS: `scripts/publish-protected.ps1` → 결과 복사 → `smctl sign --dynamic-auth` → Authenticode 검증 → ZIP 생성. 인스톨러 빌드는 별도로 실행합니다.
-- ZIP에는 `SiriusLens/` 최상위 폴더를 포함합니다. 제거 프로그램은 인스톨러에 내장하므로 제품 ZIP에 별도로 넣지 않습니다.
+- 인스톨러 버전 업그레이드는 설정과 설치·제거 프로젝트에 같은 버전을 반영합니다. 이어서 Installer 빌드와 LENS 빌드를 순서대로 실행하세요. LENS ZIP의 `SiriusLens/` 폴더에는 최신 Installer 빌드에서 생성한 서명된 제거 EXE가 포함됩니다. 설치·제거 EXE의 버전이나 빌드 커밋이 인스톨러 소스와 다르면 ZIP 생성을 중단합니다.
 - Installer 단독 빌드: 기존 publish 스크립트로 설치·제거 EXE를 생성합니다. API 설정은 인스톨러 EXE에 내장됩니다. 기존 `publish/`도 스크립트 계약에 따라 갱신됩니다.
 - 작업 파일/로그/작업 기록: 대시보드의 `artifacts/dashboard/<작업 ID>/`. ZIP SHA256와 인증서 지문은 `package.json`에 기록합니다.
 - LENS 최신 배포 파일은 LENS 저장소의 `publish/SiriusLens/`, `publish/SiriusLens.zip`에 고정됩니다. `publish/build-info.json`에는 버전·커밋·미커밋 변경 여부·소스 지문을 기록합니다.

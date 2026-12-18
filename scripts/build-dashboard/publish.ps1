@@ -16,6 +16,49 @@ if (-not $WorkRoot) { $WorkRoot = $LensRoot }
 $allowed = [IO.Path]::GetFullPath((Join-Path $WorkRoot 'artifacts/dashboard')) + [IO.Path]::DirectorySeparatorChar
 if (-not $OutputRoot.StartsWith($allowed, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under artifacts/dashboard.' }
 New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+function Get-InstallerSource {
+    $config = Get-Content -LiteralPath (Join-Path $InstallerRoot 'LensInstaller/SiriusApi.json') -Raw | ConvertFrom-Json
+    $installerVersion = [string]$config.installerVersion
+    if ($installerVersion -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid installerVersion in SiriusApi.json.' }
+    foreach ($project in @('LensInstaller', 'LensUnInstaller')) {
+        $xml = [xml](Get-Content -LiteralPath (Join-Path $InstallerRoot "$project/$project.csproj") -Raw)
+        $version = $xml.SelectSingleNode('/Project/PropertyGroup/Version')
+        $fileVersion = $xml.SelectSingleNode('/Project/PropertyGroup/FileVersion')
+        $assemblyVersion = $xml.SelectSingleNode('/Project/PropertyGroup/AssemblyVersion')
+        if (-not $version -or $version.InnerText -ne $installerVersion -or
+            -not $fileVersion -or $fileVersion.InnerText -ne "$installerVersion.0" -or
+            ($assemblyVersion -and $assemblyVersion.InnerText -ne "$installerVersion.0")) {
+            throw "$project source version does not match installerVersion $installerVersion. Set the same version in both projects before building."
+        }
+    }
+    $commit = & git -C $InstallerRoot rev-parse --verify HEAD
+    if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[a-f0-9]{40}$') {
+        throw 'Could not verify the installer source commit.'
+    }
+    [pscustomobject]@{ Version = $installerVersion; Commit = $commit }
+}
+
+function Assert-InstallerExecutableVersion {
+    param($Source, [string]$File)
+    $name = [IO.Path]::GetFileName($File)
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf) -or (Get-Item -LiteralPath $File).Length -eq 0) {
+        throw "Missing or empty $name. Build LENS Installer first, then retry the LENS build."
+    }
+    $metadata = Get-ItemPropertyValue -LiteralPath $File -Name VersionInfo
+    if ($metadata.FileVersion -ne "$($Source.Version).0" -or
+        $metadata.ProductVersion -ne "$($Source.Version)+$($Source.Commit)") {
+        throw "$name is from an earlier or mismatched installer build. Expected version $($Source.Version) at commit $($Source.Commit). Rebuild LENS Installer first."
+    }
+}
+
+function Assert-PublishedInstallerVersion {
+    param($Source, [string]$Directory)
+    foreach ($name in @('LensUnInstaller.exe', 'LensInstaller.exe')) {
+        Assert-InstallerExecutableVersion -Source $Source -File (Join-Path $Directory $name)
+    }
+}
+
+$installerSource = Get-InstallerSource
 function Publish-Installer {
     Write-Output 'STAGE: installer'
     $script:installerCandidate = $null
@@ -34,6 +77,7 @@ function Publish-Installer {
 if ($Product -eq 'installer') {
     Publish-Installer
     $destination = [IO.Path]::GetFullPath((Join-Path $InstallerRoot 'publish'))
+    Assert-PublishedInstallerVersion -Source $installerSource -Directory $destination
     foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) {
         $published = Join-Path $destination $name
         if (-not (Test-Path -LiteralPath $published -PathType Leaf) -or
@@ -51,13 +95,12 @@ if ($Product -eq 'installer') {
     Write-Output "RESULT: $destination"
     exit 0
 }
-$uninstallerSource = Join-Path $InstallerRoot 'publish/LensUnInstaller.exe'
-if (-not (Test-Path -LiteralPath $uninstallerSource -PathType Leaf) -or
-    (Get-Item -LiteralPath $uninstallerSource).Length -eq 0) {
-    throw 'Missing or empty LensUnInstaller.exe. Build LENS Installer first, then retry the LENS build.'
-}
-Write-Output 'STAGE: protected-build'
+$installerPublish = Join-Path $InstallerRoot 'publish'
+Assert-PublishedInstallerVersion -Source $installerSource -Directory $installerPublish
+$uninstallerSource = Join-Path $installerPublish 'LensUnInstaller.exe'
+$uninstallerHash = (Get-FileHash -LiteralPath $uninstallerSource).Hash
 $null = Assert-ReleaseSignature -Path $uninstallerSource -RequireTimestamp
+Write-Output 'STAGE: protected-build'
 $candidate = $null
 & (Join-Path $LensRoot 'scripts/publish-protected.ps1') | ForEach-Object {
     Write-Output $_
@@ -85,7 +128,8 @@ $releaseCreated = $true
 Get-ChildItem -LiteralPath $candidate -Force | Copy-Item -Destination $release -Recurse
 $uninstaller = Join-Path $release 'LensUnInstaller.exe'
 Copy-Item -LiteralPath $uninstallerSource -Destination $uninstaller -Force
-if ((Get-FileHash -LiteralPath $uninstaller).Hash -ne (Get-FileHash -LiteralPath $uninstallerSource).Hash) {
+Assert-InstallerExecutableVersion -Source $installerSource -File $uninstaller
+if ((Get-FileHash -LiteralPath $uninstaller).Hash -ne $uninstallerHash) {
     throw 'Bundled LensUnInstaller.exe does not match the published installer.'
 }
 $exe = Join-Path $release 'SiriusLens.App.exe'
@@ -110,6 +154,10 @@ $manifest.Files = @(Get-ChildItem -LiteralPath $release -File -Recurse | Where-O
     [ordered]@{ Path = $_.FullName.Substring($release.Length + 1).Replace('\','/'); Sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
 })
 $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestPath -Encoding utf8
+$currentInstallerSource = Get-InstallerSource
+if ($currentInstallerSource.Version -ne $installerSource.Version -or $currentInstallerSource.Commit -ne $installerSource.Commit) {
+    throw 'Installer source changed during the LENS build. Rebuild LENS Installer first.'
+}
 Write-Output 'STAGE: zip'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $LensRoot 'src/SiriusLens.App/SiriusLens.App.csproj') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid product version.' }

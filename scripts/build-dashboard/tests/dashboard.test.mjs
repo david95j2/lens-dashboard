@@ -70,6 +70,8 @@ test('installer reuses LENS version independently of its binary version',()=>{
   assert.match(prompt,/EXISTING SIRIUS LENS/);
   assert.match(prompt,/Never create an Installer version record/);
   assert.match(prompt,/Set version to 1.0.1/);
+  assert.match(prompt,/LensInstaller\/LensInstaller\.csproj and LensUnInstaller\/LensUnInstaller\.csproj/);
+  assert.match(prompt,/Do not change the LENS app version/);
 });
 
 test('installer job snapshots LENS relationship and passes selected model without changing global settings',async()=>{
@@ -118,8 +120,7 @@ test('HTTP origin/token guards, one-job locking, persisted build output and fail
   try{
     const state=await (await fetch(url+'/api/state')).json();
     assert.ok(validVersion(state.products[0].version));
-    assert.equal(state.releases[0].version,'1.0.3');
-    assert.equal(state.releases[0].referenceCommit,'3c503420a2edcdaebef69c078a51c539db4f1388');
+    assert.equal(state.releases.find(r=>r.version==='1.0.3').referenceCommit,'3c503420a2edcdaebef69c078a51c539db4f1388');
     assert.equal(state.releases.find(r=>r.version==='1.0.2').referenceCommit,'d354583c92630155a38190b158d82258a93167b2');
     const logo=await fetch(url+'/branding/sirius.svg');
     assert.equal(logo.status,200);assert.match(logo.headers.get('content-type'),/image\/svg\+xml/);

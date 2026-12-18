@@ -27,12 +27,24 @@ export async function ensureVersionTag(job, repo, git) {
   const version = job.options?.version;
   if (!validVersion(version) || !/^[a-f0-9]{40}$/.test(job.commit || ''))
     throw new Error('버전 태그를 생성할 버전 또는 커밋이 올바르지 않습니다.');
-  const file = job.product === 'lens' ? 'src/SiriusLens.App/SiriusLens.App.csproj' : 'LensInstaller/SiriusApi.json';
-  const source = await git(repo, ['show', `${job.commit}:${file}`]);
-  const committedVersion = job.product === 'lens'
-    ? source.match(/<Version>([^<]+)<\/Version>/)?.[1]
-    : JSON.parse(source).installerVersion;
-  if (committedVersion !== version) throw new Error('커밋의 버전과 요청 버전이 달라 태그를 생성하지 않았습니다.');
+  const readCommitted = file => git(repo, ['show', `${job.commit}:${file}`]);
+  if (job.product === 'installer') {
+    const config = await readCommitted('LensInstaller/SiriusApi.json');
+    if (JSON.parse(config.replace(/^\uFEFF/, '')).installerVersion !== version)
+      throw new Error('커밋의 인스톨러 설정 버전과 요청 버전이 다릅니다.');
+    for (const project of ['LensInstaller', 'LensUnInstaller']) {
+      const source = await readCommitted(`${project}/${project}.csproj`);
+      const assemblyVersion = source.match(/<AssemblyVersion>([^<]+)<\/AssemblyVersion>/)?.[1];
+      if (source.match(/<Version>([^<]+)<\/Version>/)?.[1] !== version ||
+          source.match(/<FileVersion>([^<]+)<\/FileVersion>/)?.[1] !== `${version}.0` ||
+          (assemblyVersion !== undefined && assemblyVersion !== `${version}.0`))
+        throw new Error(`${project}의 버전과 요청 버전이 달라 태그를 생성하지 않았습니다.`);
+    }
+  } else {
+    const source = await readCommitted('src/SiriusLens.App/SiriusLens.App.csproj');
+    if (source.match(/<Version>([^<]+)<\/Version>/)?.[1] !== version)
+      throw new Error('커밋의 버전과 요청 버전이 달라 태그를 생성하지 않았습니다.');
+  }
   const tag = `v${version}`;
   if (await git(repo, ['tag', '--list', tag])) {
     if (await git(repo, ['rev-parse', `refs/tags/${tag}^{commit}`]) !== job.commit)

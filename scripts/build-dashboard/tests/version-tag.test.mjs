@@ -18,6 +18,11 @@ for (const product of ['lens','installer']) test(`${product}: annotated local ta
     const file=product==='lens'?'src/SiriusLens.App/SiriusLens.App.csproj':'LensInstaller/SiriusApi.json';
     await mkdir(path.dirname(path.join(repo,file)),{recursive:true});
     await writeFile(path.join(repo,file), product==='lens'?'<Project><Version>1.0.3</Version></Project>':JSON.stringify({installerVersion:'1.0.3'}));
+    if (product === 'installer') {
+      await mkdir(path.join(repo,'LensUnInstaller'));
+      for (const name of ['LensInstaller','LensUnInstaller'])
+        await writeFile(path.join(repo,name,`${name}.csproj`), '<Project><PropertyGroup><Version>1.0.3</Version><FileVersion>1.0.3.0</FileVersion></PropertyGroup></Project>');
+    }
     await git(repo,['add','.']); await git(repo,['commit','-m','Version 1.0.3']);
     const commit=await git(repo,['rev-parse','HEAD']);
     const job={action:'version',product,options:{version:'1.0.3'},commit};
@@ -40,6 +45,16 @@ for (const product of ['lens','installer']) test(`${product}: annotated local ta
     const edited={...releaseRecord,summary:'Manual title'};
     assert.deepEqual(mergeVersionRecords([edited],[success]),[edited]);
     assert.equal(await git(repo,['remote']), '');
+    if (product === 'installer') {
+      await writeFile(path.join(repo,'LensInstaller/SiriusApi.json'), JSON.stringify({installerVersion:'1.0.4'}));
+      await writeFile(path.join(repo,'LensInstaller/LensInstaller.csproj'), '<Project><PropertyGroup><Version>1.0.4</Version><FileVersion>1.0.4.0</FileVersion></PropertyGroup></Project>');
+      await git(repo,['add','.']);
+      await git(repo,['commit','-m','Missed the uninstaller version']);
+      const upgrade={...job,options:{version:'1.0.4'},commit:await git(repo,['rev-parse','HEAD'])};
+      await assert.rejects(ensureVersionTag(upgrade,repo,git),/LensUnInstaller의 버전/);
+      await assert.rejects(ensureVersionTag({...upgrade,action:'sync',versionWorkflow:true},repo,git),/LensUnInstaller의 버전/);
+      assert.equal(await git(repo,['tag','--list','v1.0.4']),'');
+    }
   } finally { await rm(repo,{recursive:true,force:true}); }
 });
 
