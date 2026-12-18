@@ -51,11 +51,13 @@ function Assert-InstallerExecutableVersion {
     }
 }
 
-function Assert-PublishedInstallerVersion {
-    param($Source, [string]$Directory)
-    foreach ($name in @('LensUnInstaller.exe', 'LensInstaller.exe')) {
-        Assert-InstallerExecutableVersion -Source $Source -File (Join-Path $Directory $name)
+function Get-PublishedInstallerPath {
+    param($Source, [string]$Directory, [switch]$AllowLegacyName)
+    $published = Join-Path $Directory "SIRIUS LENS Installer $($Source.Version).exe"
+    if ($AllowLegacyName -and -not (Test-Path -LiteralPath $published)) {
+        $published = Join-Path $Directory 'LensInstaller.exe'
     }
+    return $published
 }
 
 $installerSource = Get-InstallerSource
@@ -77,11 +79,15 @@ function Publish-Installer {
 if ($Product -eq 'installer') {
     Publish-Installer
     $destination = [IO.Path]::GetFullPath((Join-Path $InstallerRoot 'publish'))
-    Assert-PublishedInstallerVersion -Source $installerSource -Directory $destination
-    foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) {
-        $published = Join-Path $destination $name
-        if (-not (Test-Path -LiteralPath $published -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $published).Hash -ne (Get-FileHash -LiteralPath (Join-Path $script:installerCandidate $name)).Hash) {
+    $publishedInstaller = Get-PublishedInstallerPath -Source $installerSource -Directory $destination
+    $publishedFiles = @{
+        'LensInstaller.exe' = $publishedInstaller
+        'LensUnInstaller.exe' = Join-Path $destination 'LensUnInstaller.exe'
+    }
+    foreach ($name in $publishedFiles.Keys) {
+        $published = $publishedFiles[$name]
+        Assert-InstallerExecutableVersion -Source $installerSource -File $published
+        if ((Get-FileHash -LiteralPath $published).Hash -ne (Get-FileHash -LiteralPath (Join-Path $script:installerCandidate $name)).Hash) {
             throw "Published installer does not match the validated candidate: $name"
         }
     }
@@ -96,8 +102,10 @@ if ($Product -eq 'installer') {
     exit 0
 }
 $installerPublish = Join-Path $InstallerRoot 'publish'
-Assert-PublishedInstallerVersion -Source $installerSource -Directory $installerPublish
 $uninstallerSource = Join-Path $installerPublish 'LensUnInstaller.exe'
+Assert-InstallerExecutableVersion -Source $installerSource -File $uninstallerSource
+$publishedInstaller = Get-PublishedInstallerPath -Source $installerSource -Directory $installerPublish -AllowLegacyName
+Assert-InstallerExecutableVersion -Source $installerSource -File $publishedInstaller
 $uninstallerHash = (Get-FileHash -LiteralPath $uninstallerSource).Hash
 $null = Assert-ReleaseSignature -Path $uninstallerSource -RequireTimestamp
 Write-Output 'STAGE: protected-build'
@@ -161,7 +169,7 @@ if ($currentInstallerSource.Version -ne $installerSource.Version -or $currentIns
 Write-Output 'STAGE: zip'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $LensRoot 'src/SiriusLens.App/SiriusLens.App.csproj') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid product version.' }
-$zip = Join-Path $OutputRoot "SiriusLens-v$version.zip"
+$zip = Join-Path $OutputRoot "SIRIUS LENS $version.zip"
 if (Test-Path -LiteralPath $zip) { throw 'ZIP already exists; refusing overwrite.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zipStarted = $true

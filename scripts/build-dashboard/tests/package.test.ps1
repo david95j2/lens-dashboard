@@ -31,6 +31,7 @@ function Get-ItemPropertyValue {
 @'
 param($KeyAlias, $SigningScriptPath)
 $repository = Split-Path $PSScriptRoot -Parent
+Copy-Item -LiteralPath "$repository/artifacts/publish/fixture/LensInstaller.exe" -Destination "$repository/publish/SIRIUS LENS Installer 1.0.2.exe" -Force
 Write-Host "Clean output for this run: $repository/artifacts/publish/fixture"
 '@ | Set-Content -LiteralPath "$fakeInstaller/scripts/publish.ps1"
 @'
@@ -66,7 +67,7 @@ $missingOutput = Join-Path $fakeLens 'artifacts/dashboard/missing-uninstaller'
 $missingFailed = $false
 try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $missingOutput -KeyAlias test }
 catch { $missingFailed = $_.Exception.Message -like '*Missing or empty LensUnInstaller.exe*' }
-if (-not $missingFailed -or (Test-Path "$missingOutput/SiriusLens-v1.0.3.zip")) { throw 'Missing uninstaller was not rejected.' }
+if (-not $missingFailed -or (Test-Path "$missingOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Missing uninstaller was not rejected.' }
 New-Item -ItemType Directory -Path "$fakeInstaller/publish" -Force | Out-Null
 foreach ($name in @('LensInstaller.exe', 'LensUnInstaller.exe')) {
     Copy-Item -LiteralPath "$fakeInstaller/artifacts/publish/fixture/$name" -Destination "$fakeInstaller/publish/$name"
@@ -80,7 +81,7 @@ function Assert-ZipBlocked {
             ForEach-Object { $attemptOutput += $_ } }
     catch { $failed = $_.Exception.Message -like "*$Message*" }
     if (-not $failed -or $attemptOutput -contains 'STAGE: protected-build' -or
-        (Test-Path -LiteralPath "$blockedOutput/SiriusLens-v1.0.3.zip")) {
+        (Test-Path -LiteralPath "$blockedOutput/SIRIUS LENS 1.0.3.zip")) {
         throw "Expected ZIP generation to be blocked before starting the protected build: $Case"
     }
 }
@@ -97,7 +98,7 @@ Assert-ZipBlocked 'binary-commit-mismatch' 'LensUnInstaller.exe is from an earli
 $global:dashboardUninstallerProductVersion = "1.0.2+$fixtureCommit"
 $output = Join-Path $fakeLens 'artifacts/dashboard/success'
 & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $output -KeyAlias test
-$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'SiriusLens-v1.0.3.zip'))
+$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'SIRIUS LENS 1.0.3.zip'))
 try {
     $names = @($zip.Entries.FullName | ForEach-Object { $_.Replace('\','/') })
     if ($names -notcontains 'SiriusLens/SiriusLens.App.exe' -or $names -notcontains 'SiriusLens/LensUnInstaller.exe') { throw 'ZIP is missing the app or uninstaller.' }
@@ -116,7 +117,7 @@ $global:dashboardTestSignatureStatus='NotSigned'
 $badOutput = Join-Path $fakeLens 'artifacts/dashboard/failure'
 $failed=$false
 try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $badOutput -KeyAlias test } catch { $failed=$true }
-if (-not $failed -or (Test-Path -LiteralPath "$badOutput/SiriusLens-v1.0.3.zip")) { throw 'Invalid signature was packaged.' }
+if (-not $failed -or (Test-Path -LiteralPath "$badOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Invalid signature was packaged.' }
 if (Test-Path -LiteralPath "$badOutput/SiriusLens") { throw 'Failed signing left duplicated binaries.' }
 $global:dashboardTestSignatureStatus='Valid'
 foreach ($failure in @('SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) {
@@ -124,13 +125,13 @@ foreach ($failure in @('SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native
     $failureOutput=Join-Path $fakeLens ('artifacts/dashboard/failure-'+$failure)
     $failed=$false
     try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $failureOutput -KeyAlias test } catch { $failed=$true }
-    if (-not $failed -or (Test-Path "$failureOutput/SiriusLens-v1.0.3.zip")) { throw 'Invalid DLL was packaged.' }
+    if (-not $failed -or (Test-Path "$failureOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Invalid DLL was packaged.' }
 }
 $global:dashboardBadFile=''; $global:dashboardMissingTimestamp='SiriusLens.Algorithms.dll'
 $timestampOutput=Join-Path $fakeLens 'artifacts/dashboard/failure-timestamp'
 $failed=$false
 try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $timestampOutput -KeyAlias test } catch { $failed=$true }
-if (-not $failed -or (Test-Path "$timestampOutput/SiriusLens-v1.0.3.zip")) { throw 'Missing timestamp was packaged.' }
+if (-not $failed -or (Test-Path "$timestampOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Missing timestamp was packaged.' }
 $global:dashboardMissingTimestamp=''
 New-Item -ItemType Directory -Path "$fakeInstaller/publish" -Force | Out-Null
 foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) {
@@ -140,6 +141,8 @@ $installerOutput = Join-Path $fakeLens 'artifacts/dashboard/installer'
 $installerResult = & $publish -Product installer -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $installerOutput -KeyAlias test
 if (Test-Path -LiteralPath "$fakeInstaller/artifacts/publish/fixture") { throw 'Installer staging was archived.' }
 if (Test-Path -LiteralPath "$installerOutput/Installer") { throw 'Installer was copied into job history.' }
-if (-not (Test-Path -LiteralPath "$fakeInstaller/publish/LensInstaller.exe")) { throw 'Latest installer was removed.' }
+if ((Get-Content -LiteralPath "$fakeInstaller/publish/SIRIUS LENS Installer 1.0.2.exe" -Raw).Trim() -ne 'fixture') {
+    throw 'Versioned installer does not match the published candidate.'
+}
 if (-not ($installerResult -match '^RESULT: ')) { throw 'Latest installer result was not returned.' }
 Write-Output 'PASS: ZIP root, source and binary version checks, stale build rejection, signature failure, manifest, latest-only installer and staging cleanup.'

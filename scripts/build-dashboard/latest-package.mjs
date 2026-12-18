@@ -14,6 +14,7 @@ async function exists(target) {
 export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoot, dataRoot = path.join(repo,'artifacts','dashboard')) {
   const root=path.resolve(repo), job=path.resolve(jobDir);
   if(path.dirname(job)!==path.resolve(dataRoot) || path.dirname(path.resolve(zip))!==job) throw new Error('Invalid package source path.');
+  const zipName=path.basename(zip);
   const destination=path.join(root,'publish'), ready=path.join(job,'publish-ready'), backup=path.join(job,'previous-publish');
   const old=await exists(destination);
   if(old) {
@@ -25,7 +26,7 @@ export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoo
   if(await exists(ready) || await exists(backup)) throw new Error('Publish staging or backup already exists.');
   await mkdir(ready);
   await cp(path.join(job,'SiriusLens'),path.join(ready,'SiriusLens'),{recursive:true,errorOnExist:true,force:false});
-  await cp(zip,path.join(ready,'SiriusLens.zip'),{errorOnExist:true,force:false});
+  await cp(zip,path.join(ready,zipName),{errorOnExist:true,force:false});
   const packageInfo=JSON.parse((await readFile(path.join(job,'package.json'),'utf8')).replace(/^\uFEFF/,''));
   let protectedRun;
   if(packageInfo.SourceCandidate) {
@@ -48,7 +49,7 @@ export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoo
       if(stat.isSymbolicLink() || !stat.isDirectory())throw new Error('Refusing to clean linked protected build paths.');
     }
   }
-  await writeFile(path.join(ready,'build-info.json'),JSON.stringify({...packageInfo,...metadata,zip:path.join(destination,'SiriusLens.zip')},null,2));
+  await writeFile(path.join(ready,'build-info.json'),JSON.stringify({...packageInfo,...metadata,zip:path.join(destination,zipName)},null,2));
   await writeFile(path.join(ready,'.dashboard-publish.json'),JSON.stringify({kind:'sirius-build-dashboard',jobId:metadata.jobId}));
   if(archiveRoot) {
     if(!path.isAbsolute(archiveRoot))throw new Error('Archive path must be absolute.');
@@ -60,7 +61,7 @@ export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoo
     await cp(ready,pending,{recursive:true,errorOnExist:true,force:false});
     if(protectedRun && await exists(path.join(protectedRun,'private')))
       await cp(path.join(protectedRun,'private'),path.join(pending,'private-diagnostics'),{recursive:true,errorOnExist:true,force:false});
-    await writeFile(path.join(pending,'build-info.json'),JSON.stringify({...packageInfo,...metadata,zip:path.join(archive,'SiriusLens.zip')},null,2));
+    await writeFile(path.join(pending,'build-info.json'),JSON.stringify({...packageInfo,...metadata,zip:path.join(archive,zipName)},null,2));
     await rename(pending,archive);
   }
   if(old)await rename(destination,backup);
@@ -71,5 +72,5 @@ export async function promoteLensPackage(repo, jobDir, zip, metadata, archiveRoo
   await rm(path.resolve(zip));
   // Only clean the protected run explicitly recorded by this successful build.
   if(protectedRun)await rm(protectedRun,{recursive:true});
-  return path.join(destination,'SiriusLens.zip');
+  return path.join(destination,zipName);
 }

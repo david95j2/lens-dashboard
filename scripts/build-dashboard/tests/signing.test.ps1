@@ -75,7 +75,7 @@ $global:signCalls=@()
 $publisher=Join-Path $installer 'scripts/publish.ps1'
 & $publisher -KeyAlias test -SigningScriptPath (Join-Path $dashboard 'signing.ps1') | Out-Null
 if (($global:signCalls -join ',') -ne 'LensUnInstaller.exe,LensInstaller.exe') { throw 'Installer signing order incorrect.' }
-$published=Join-Path $installer 'publish/LensInstaller.exe'
+$published=Join-Path $installer 'publish/SIRIUS LENS Installer 1.0.0.exe'
 if (-not (Get-Content $published -Raw).Contains('signed-by-fixture')) { throw 'Unsigned payload embedded.' }
 $before=(Get-FileHash $published).Hash
 foreach($failure in @('LensUnInstaller.exe','LensInstaller.exe')) {
