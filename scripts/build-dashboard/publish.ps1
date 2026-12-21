@@ -101,6 +101,18 @@ if ($Product -eq 'installer') {
     Write-Output "RESULT: $destination"
     exit 0
 }
+function Get-LensProductVersion {
+    $project = Join-Path $LensRoot 'src/SiriusLens.App/SiriusLens.App.csproj'
+    [xml]$xml = Get-Content -LiteralPath $project -Raw -Encoding UTF8
+    $versions = $xml.SelectNodes('/Project/PropertyGroup/Version')
+    if ($versions.Count -ne 1 -or $versions[0].InnerText -notmatch '^\d+\.\d+\.\d+$') {
+        throw 'Invalid product version. Expected exactly one major.minor.patch Version in SiriusLens.App.csproj.'
+    }
+    return $versions[0].InnerText
+}
+
+# Validate before the protected build and signing, even when other property groups have no Version.
+$version = Get-LensProductVersion
 $installerPublish = Join-Path $InstallerRoot 'publish'
 $uninstallerSource = Join-Path $installerPublish 'LensUnInstaller.exe'
 Assert-InstallerExecutableVersion -Source $installerSource -File $uninstallerSource
@@ -171,8 +183,9 @@ if ($currentInstallerSource.Version -ne $installerSource.Version -or $currentIns
     throw 'Installer source changed during the LENS build. Rebuild LENS Installer first.'
 }
 Write-Output 'STAGE: zip'
-$version = ([xml](Get-Content -LiteralPath (Join-Path $LensRoot 'src/SiriusLens.App/SiriusLens.App.csproj') -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid product version.' }
+if ((Get-LensProductVersion) -ne $version) {
+    throw 'LENS version changed during the build. Rebuild LENS before packaging.'
+}
 $zip = Join-Path $OutputRoot "SIRIUS LENS $version.zip"
 if (Test-Path -LiteralPath $zip) { throw 'ZIP already exists; refusing overwrite.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

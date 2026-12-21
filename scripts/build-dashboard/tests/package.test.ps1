@@ -38,7 +38,9 @@ Write-Host "Clean output for this run: $repository/artifacts/publish/fixture"
 $repository = Split-Path $PSScriptRoot -Parent
 Write-Output "Unsigned validation candidate (NOT release-ready): $repository/artifacts/protection/fixture/unsigned-candidate"
 '@ | Set-Content -LiteralPath "$fakeLens/scripts/publish-protected.ps1"
-'<Project><PropertyGroup><Version>1.0.3</Version></PropertyGroup></Project>' | Set-Content -LiteralPath "$fakeLens/src/SiriusLens.App/SiriusLens.App.csproj"
+$lensProjectPath = "$fakeLens/src/SiriusLens.App/SiriusLens.App.csproj"
+$lensProject = '<Project><PropertyGroup><Version>1.0.3</Version></PropertyGroup><PropertyGroup Condition="true"><RunCommand>SIRIUS LENS.exe</RunCommand></PropertyGroup></Project>'
+$lensProject | Set-Content -LiteralPath $lensProjectPath
 foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) { 'fixture' | Set-Content -LiteralPath "$fakeInstaller/artifacts/publish/fixture/$name" }
 'unsigned fixture' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/SIRIUS LENS.exe"
 '{"Signed":false,"Kind":"unsigned-validation-candidate","ReleaseReady":false,"RealUiValidated":false,"Remaining":["real UI and saved-project validation","signing certificate and signed artifact verification"],"Files":[]}' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/protection-manifest.json"
@@ -85,6 +87,16 @@ function Assert-ZipBlocked {
         throw "Expected ZIP generation to be blocked before starting the protected build: $Case"
     }
 }
+foreach ($case in 'missing', 'invalid', 'duplicate') {
+    $replacement = switch ($case) {
+        'missing'   { '' }
+        'invalid'   { '<Version>1.0</Version>' }
+        'duplicate' { '<Version>1.0.3</Version><Version>1.0.4</Version>' }
+    }
+    $lensProject.Replace('<Version>1.0.3</Version>', $replacement) | Set-Content -LiteralPath $lensProjectPath
+    Assert-ZipBlocked "lens-version-$case" 'Invalid product version'
+}
+$lensProject | Set-Content -LiteralPath $lensProjectPath
 $uninstallerProjectPath = "$fakeInstaller/LensUnInstaller/LensUnInstaller.csproj"
 $matchingProject = Get-Content -LiteralPath $uninstallerProjectPath -Raw
 $matchingProject.Replace('1.0.2', '1.0.1') | Set-Content -LiteralPath $uninstallerProjectPath
