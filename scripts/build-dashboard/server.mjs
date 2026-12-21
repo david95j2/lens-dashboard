@@ -113,7 +113,14 @@ export async function createDashboard({config = {...defaultConfig}, configFile=p
       readProgress(text);
       log=(log+text).slice(-180000); job.log=log;
       const stage=[...log.matchAll(/^STAGE: (.+)\r?$/gm)].at(-1)?.[1].trim();
-      const stages={installer:'설치·제거 파일 빌드 중', 'protected-build':'보호 빌드 및 회귀 검증 중',signing:'EXE 서명·검증 중 · 인증 요청을 확인하세요',zip:'SiriusLens 폴더 ZIP 압축 중'};
+      if (job.action === 'build') {
+        const plan = [...log.matchAll(/^SIGNING_PLAN: (\d+) (\d+) (\d+) (\d+) (\d+) (\d+)\r?\n/gm)].at(-1);
+        if (plan) {
+          const [required,pending,cache,previous,duplicate,existing] = plan.slice(1).map(Number);
+          job.signingEstimate = {required,pending,cache,previous,duplicate,existing};
+        }
+      }
+      const stages={'signing-plan':'서명 캐시 확인 및 예상 차감 횟수 계산 중',installer:'설치·제거 파일 빌드 중', 'protected-build':'보호 빌드 및 회귀 검증 중',signing:job.signingEstimate?.required===0?'기존 서명 재사용 및 검증 중':'파일 서명·검증 중 · 인증 요청을 확인하세요',zip:'SiriusLens 폴더 ZIP 압축 중'};
       if(stage && stages[stage]) job.summary=stages[stage];
     },
       onSpawn:pid=>{job.childPid=pid;void persist(job).catch(()=>{});}};

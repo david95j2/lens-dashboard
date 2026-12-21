@@ -44,7 +44,7 @@ function render(){
   $('connect').disabled=!!state.active;
   const builds=filterRecords(state.builds||state.jobs.filter(j=>j.action==='build'),recordProduct);
   const latestLens=builds.find(j=>j.product==='lens' && j.status==='succeeded' && j.latestOutput);
-  $('builds').innerHTML=builds.length?builds.map(j=>`<article class="build-record"><div class="build-record-head"><strong>${j.product==='lens'?'LENS':'Installer'} <span class="version">v${esc(j.currentVersion||'미확인')}</span></strong><span class="badge ${esc(j.status)}">${statuses[j.status]}</span></div><p class="build-time">${new Date(j.startedAt).toLocaleString('ko-KR')} 시작${j.finishedAt?` · ${new Date(j.finishedAt).toLocaleString('ko-KR')} 종료`:''}</p><p><code title="${esc(j.baseHead)}">${esc(j.baseHead?.slice(0,7)||'커밋 미확인')}</code> · ${j.sourceDirty===true?'미커밋 변경 포함':j.sourceDirty===false?'커밋된 소스':'변경 상태 미기록'}${j.sourceSubject?` · ${esc(j.sourceSubject)}`:''}</p>${j.installerSource?`<p class="build-time">포함 Installer v${esc(j.installerSource.version)} · ${esc(j.installerSource.commit.slice(0,7))}${j.installerSource.dirty?' · 미커밋 변경 포함':''}</p>`:''}<div class="job-actions"><button class="secondary" data-log="${j.id}">로그</button><button class="secondary" data-folder="${j.id}">이 빌드 폴더</button>${latestLens?.id===j.id?`<button class="secondary" data-latest="${j.id}">최신 publish 폴더</button>`:''}</div></article>`).join(''):'<div class="empty">대시보드에서 빌드하면 버전·커밋·결과가 기록됩니다.</div>';
+  $('builds').innerHTML=builds.length?builds.map(j=>`<article class="build-record"><div class="build-record-head"><strong>${j.product==='lens'?'LENS':'Installer'} <span class="version">v${esc(j.currentVersion||'미확인')}</span></strong><span class="badge ${esc(j.status)}">${statuses[j.status]}</span></div>${signingEstimate(j)}<p class="build-time">${new Date(j.startedAt).toLocaleString('ko-KR')} 시작${j.finishedAt?` · ${new Date(j.finishedAt).toLocaleString('ko-KR')} 종료`:''}</p><p><code title="${esc(j.baseHead)}">${esc(j.baseHead?.slice(0,7)||'커밋 미확인')}</code> · ${j.sourceDirty===true?'미커밋 변경 포함':j.sourceDirty===false?'커밋된 소스':'변경 상태 미기록'}${j.sourceSubject?` · ${esc(j.sourceSubject)}`:''}</p>${j.installerSource?`<p class="build-time">포함 Installer v${esc(j.installerSource.version)} · ${esc(j.installerSource.commit.slice(0,7))}${j.installerSource.dirty?' · 미커밋 변경 포함':''}</p>`:''}<div class="job-actions"><button class="secondary" data-log="${j.id}">로그</button><button class="secondary" data-folder="${j.id}">이 빌드 폴더</button>${latestLens?.id===j.id?`<button class="secondary" data-latest="${j.id}">최신 publish 폴더</button>`:''}</div></article>`).join(''):'<div class="empty">대시보드에서 빌드하면 버전·커밋·결과가 기록됩니다.</div>';
   const latest=currentJob(state.jobs,state.active,seenOnEntry);
   displayedJob=latest;
   $('activity').textContent=!latest?'대기':latest.status==='running'?'진행':latest.status==='succeeded'?'완료':'오류';
@@ -66,7 +66,7 @@ function render(){
   const pastJobs=state.jobs.filter(job=>job.status!=='running');
   const visibleJobs=selectJobs(filterRecords(pastJobs,$('history-product').value),$('history-status').value,historyOrder);
   $('history-count').textContent=`${visibleJobs.length} / ${pastJobs.length}건`;
-  $('jobs').innerHTML=visibleJobs.length?visibleJobs.map(j=>`<div class="job"><span class="badge ${esc(j.status)}">${statuses[j.status]}</span><div class="info"><strong>${j.product==='lens'?'LENS':'Installer'} · ${labels[j.action]}</strong><p title="${esc(j.summary)}">${esc(j.summary)}</p><time>${new Date(j.startedAt).toLocaleString('ko-KR')}</time>${j.notionVersion?`<p class="job-meta">Notion: SIRIUS LENS v${esc(j.notionVersion)} · ${esc(j.model||'Codex 설정 모델')} / ${esc(j.effort||'설정값')}</p>`:''}</div><div class="job-actions">${link(j.taskUrl,'Notion 업무 열기')}${link(j.versionUrl,'제품 버전 열기')}<button class="secondary" data-log="${j.id}">기록</button><button class="secondary" data-folder="${j.id}">폴더</button>${j.commit&&j.status!=='succeeded'?`<button ${state.active?'disabled':''} class="secondary" data-sync="${j.id}" data-product="${j.product}">${j.localCompleted?'원격 푸시 재시도':'Notion 재시도'}</button>`:''}</div></div>`).join(''):'<div class="empty">선택한 조건에 해당하는 실행 기록이 없습니다.</div>';
+  $('jobs').innerHTML=visibleJobs.length?visibleJobs.map(j=>`<div class="job"><span class="badge ${esc(j.status)}">${statuses[j.status]}</span><div class="info"><strong>${j.product==='lens'?'LENS':'Installer'} · ${labels[j.action]}</strong>${signingEstimate(j)}<p title="${esc(j.summary)}">${esc(j.summary)}</p><time>${new Date(j.startedAt).toLocaleString('ko-KR')}</time>${j.notionVersion?`<p class="job-meta">Notion: SIRIUS LENS v${esc(j.notionVersion)} · ${esc(j.model||'Codex 설정 모델')} / ${esc(j.effort||'설정값')}</p>`:''}</div><div class="job-actions">${link(j.taskUrl,'Notion 업무 열기')}${link(j.versionUrl,'제품 버전 열기')}<button class="secondary" data-log="${j.id}">기록</button><button class="secondary" data-folder="${j.id}">폴더</button>${j.commit&&j.status!=='succeeded'?`<button ${state.active?'disabled':''} class="secondary" data-sync="${j.id}" data-product="${j.product}">${j.localCompleted?'원격 푸시 재시도':'Notion 재시도'}</button>`:''}</div></div>`).join(''):'<div class="empty">선택한 조건에 해당하는 실행 기록이 없습니다.</div>';
   for(const button of document.querySelectorAll('[data-folder]')){
     const job=state.jobs.find(item=>item.id===button.dataset.folder);
     if(job && !hasWorkFolder(job)){button.remove();continue;}
@@ -76,12 +76,22 @@ function render(){
   }
   renderExtras(state,recordProduct);
   document.querySelectorAll('#builds .record-title-row h3, #builds .build-record > p, #jobs .info > strong, #jobs .info > p, #current-job .info > p').forEach(element=>{
+    if(element.classList.contains('signing-estimate'))return;
     element.classList.add('history-ellipsis');
     element.title=element.textContent;
   });
 }
+function signingEstimate(job){
+ const plan=job.signingEstimate;
+ if(!plan)return '';
+ const {required,pending,cache,previous,duplicate,existing}=plan;
+ const count=pending?`${required}~${required+pending}`:required;
+ const detail=[['캐시',cache],['이전 배포본',previous],['중복',duplicate],['기존 서명',existing]].filter(([,n])=>n).map(([label,n])=>`${label} ${n}개`);
+ const text=[`신규 서명 예상 차감 ${count}회`,...detail,pending?'설치·제거 파일 순차 계산 중':''].filter(Boolean).join(' · ');
+ return `<p class="signing-estimate" title="신규 서명 요청 기준 추정치입니다. 실제 차감 및 잔여량은 서명 서비스에서 확인하세요.">${esc(text)}</p>`;
+}
 function jobMarkup(j){
- return `<div class="job"><span class="badge ${esc(j.status)}">${statuses[j.status]||esc(j.status)}</span><div class="info"><strong>${j.product==='lens'?'LENS':'Installer'} · ${labels[j.action]||esc(j.action)}</strong><p>${esc(j.summary||'작업을 준비하고 있습니다.')}</p><time>${new Date(j.startedAt).toLocaleString('ko-KR')}</time></div><div class="job-actions">${link(j.taskUrl,'Notion 업무 열기')}${link(j.versionUrl,'제품 버전 열기')}<button class="secondary" data-log="${esc(j.id)}">로그 보기</button><button class="secondary" data-folder="${esc(j.id)}">폴더</button>${j.commit&&j.status!=='succeeded'?`<button ${state.active?'disabled':''} class="secondary" data-sync="${esc(j.id)}" data-product="${esc(j.product)}">${j.localCompleted?'원격 푸시 재시도':'Notion 재시도'}</button>`:''}</div></div>`;
+ return `<div class="job"><span class="badge ${esc(j.status)}">${statuses[j.status]||esc(j.status)}</span><div class="info"><strong>${j.product==='lens'?'LENS':'Installer'} · ${labels[j.action]||esc(j.action)}</strong>${signingEstimate(j)}<p>${esc(j.summary||'작업을 준비하고 있습니다.')}</p><time>${new Date(j.startedAt).toLocaleString('ko-KR')}</time></div><div class="job-actions">${link(j.taskUrl,'Notion 업무 열기')}${link(j.versionUrl,'제품 버전 열기')}<button class="secondary" data-log="${esc(j.id)}">로그 보기</button><button class="secondary" data-folder="${esc(j.id)}">폴더</button>${j.commit&&j.status!=='succeeded'?`<button ${state.active?'disabled':''} class="secondary" data-sync="${esc(j.id)}" data-product="${esc(j.product)}">${j.localCompleted?'원격 푸시 재시도':'Notion 재시도'}</button>`:''}</div></div>`;
 }
 async function loadLog(){
  const id=logId;if(!id)return;

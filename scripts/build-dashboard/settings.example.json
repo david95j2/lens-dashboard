@@ -3,6 +3,7 @@
   "lensPath": "C:/Projects/SIRIUS_LENS",
   "lensArchivePath": "D:/SIRIUS_LENS/releases",
   "installerPath": "C:/Projects/lens-installer",
+  "signingCertificateThumbprint": "",
   "signingKeyAlias": "YOUR_SIGNING_KEY_ALIAS",
   "codexCommand": "codex.exe",
   "notion": {

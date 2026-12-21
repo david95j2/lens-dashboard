@@ -25,6 +25,10 @@
 ## 빌드
 
 - LENS: `scripts/publish-protected.ps1` → 결과 복사 → `smctl sign --dynamic-auth` → Authenticode 검증 → ZIP 생성. 인스톨러 빌드는 별도로 실행합니다.
+- 진행 중인 작업과 빌드 기록에 신규 서명 예상 횟수, 캐시 및 이전 배포본 재사용, 중복, 기존 서명 건수를 표시합니다. 파일별 신규 서명 요청 예상치이며 계정 차감 내역이나 잔여량은 조회하지 않습니다. 기존처럼 빌드는 자동으로 진행됩니다.
+- LENS는 서명 전에 전체 파일을 확인합니다. Installer는 서명한 제거 프로그램을 설치 프로그램에 내장하므로 처음에는 0~2회로 표시하고 두 파일이 생성되는 순서에 따라 범위를 좁힙니다.
+- 로컬 `settings.json`의 `signingCertificateThumbprint`에 사용하는 코드 서명 인증서의 공개 지문을 설정하면 해당 인증서와 키 별칭별로 `artifacts/signing-cache`를 사용합니다. 인증서 교체 시 지문도 갱신하세요. 비어 있으면 영구 캐시와 이전 배포본 재사용이 꺼지며 빌드 내 중복은 계속 제거합니다.
+- DLL·EXE·PYD는 서명 전 SHA-256과 확장자로 구분합니다. 캐시가 없으면 같은 제품의 최신 publish에서 동일한 파일을 확인합니다. 원본 PE 내용과 서명에 따른 체크섬·인증서 영역 외의 바이트가 일치하고 서명, 인증서 지문, 타임스탬프가 확인된 경우만 재사용합니다. 캐시가 손상되면 재서명하지 않고 중단합니다. 신뢰할 수 있는 원본을 확인한 후 오류에 나온 캐시 파일만 격리하고 재시도하세요.
 - 인스톨러 버전 업그레이드는 설정과 설치·제거 프로젝트에 같은 버전을 반영합니다. 이어서 Installer 빌드와 LENS 빌드를 순서대로 실행하세요. LENS ZIP의 `SiriusLens/` 폴더에는 최신 Installer 빌드에서 생성한 서명된 제거 EXE가 포함됩니다. 설치·제거 EXE의 버전이나 빌드 커밋이 인스톨러 소스와 다르면 ZIP 생성을 중단합니다.
 - Installer 단독 빌드: 기존 publish 스크립트로 설치·제거 EXE를 생성합니다. API 설정은 인스톨러 EXE에 내장됩니다. 배포 파일은 `publish/SIRIUS LENS Installer {버전}.exe`입니다. `LensUnInstaller.exe`는 LENS 패키징에서 사용합니다.
 - 작업 파일/로그/작업 기록: 대시보드의 `artifacts/dashboard/<작업 ID>/`. ZIP SHA256와 인증서 지문은 `package.json`에 기록합니다.

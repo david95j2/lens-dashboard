@@ -105,8 +105,10 @@ test('HTTP origin/token guards, one-job locking, persisted build output and fail
   const dataRoot=await mkdtemp(path.join(dashboardRoot,'artifacts/dashboard-test-'));
   const config={installerPath:lensRoot,signingKeyAlias:'test',codexCommand:'codex.exe',notion:{}};
   let finish;
-  const execute=async(command,args)=>{
+  const execute=async(command,args,{onData})=>{
     assert.equal(command,'powershell.exe');
+    onData('STAGE: signing-plan\r\nSIGNING_PLAN: 2 0 34');
+    onData(' 0 10 52\r\nSTAGE: signing\r\n');
     await new Promise(resolve=>finish=resolve);
     const folder=args[args.indexOf('-OutputRoot')+1], result=path.join(folder,'test.zip');
     await writeFile(result,'fixture');return `RESULT: ${result}\n`;
@@ -134,7 +136,10 @@ test('HTTP origin/token guards, one-job locking, persisted build output and fail
     assert.equal((await post({product:'lens',action:'version',version:'0.1.0'})).status,400);
     const responses=await Promise.all([post({product:'lens',action:'build'}),post({product:'lens',action:'build'})]);
     assert.deepEqual(responses.map(r=>r.status).sort(),[202,400]);
-    while(!finish)await new Promise(r=>setTimeout(r,20));finish();
+    while(!finish)await new Promise(r=>setTimeout(r,20));
+    const live=await(await fetch(url+'/api/state')).json();
+    assert.deepEqual(live.builds[0].signingEstimate,{required:2,pending:0,cache:34,previous:0,duplicate:10,existing:52});
+    finish();
     for(let i=0;i<100&&jobs[0].status==='running';i++)await new Promise(r=>setTimeout(r,30));
     assert.equal(jobs[0].status,'succeeded',jobs[0].summary);
     assert.ok(jobs[0].output.endsWith('test.zip'));
@@ -146,6 +151,7 @@ test('HTTP origin/token guards, one-job locking, persisted build output and fail
     assert.equal(after.builds[0].currentVersion,state.products[0].version);
     const recovered=await createDashboard({config,dataRoot,execute});
     assert.equal(recovered.jobs[0].status,'succeeded');
+    assert.deepEqual(recovered.jobs[0].signingEstimate,live.builds[0].signingEstimate);
     assert.equal((await fetch(url+'/../settings.json')).status,404);
   }finally{server.close();await once(server,'close');}
 });

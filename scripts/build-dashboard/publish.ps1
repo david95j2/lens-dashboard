@@ -76,7 +76,26 @@ function Publish-Installer {
         if (-not (Test-Path -LiteralPath (Join-Path $script:installerCandidate $name) -PathType Leaf)) { throw "Missing $name" }
     }
 }
+function New-ProductSigningPlan([string]$PreviousRoot) {
+    # Trust the selected production certificate, not a certificate named by a cache entry.
+    $pin = ''
+    $settingsPath = Join-Path $PSScriptRoot 'settings.json'
+    if (Test-Path -LiteralPath $settingsPath) {
+        $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($settings.PSObject.Properties['signingCertificateThumbprint'] -and $settings.signingKeyAlias -ceq $KeyAlias) {
+            $pin = [string]$settings.signingCertificateThumbprint
+        }
+    }
+    if (!$pin) { Write-Warning 'No pinned signing certificate. Persistent signature reuse disabled.' }
+    New-SigningPlan -CacheRoot (Join-Path $WorkRoot 'artifacts/signing-cache') -KeyAlias $KeyAlias -Thumbprint $pin -PreviousRoot $PreviousRoot
+}
+
 if ($Product -eq 'installer') {
+    $InstallerSigningSession = @{
+        Plan = New-ProductSigningPlan (Join-Path $InstallerRoot 'publish')
+        InstallerName = "SIRIUS LENS Installer $($installerSource.Version).exe"
+    }
+    Write-SigningEstimate $InstallerSigningSession.Plan -Pending 2
     Publish-Installer
     $destination = [IO.Path]::GetFullPath((Join-Path $InstallerRoot 'publish'))
     $publishedInstaller = Get-PublishedInstallerPath -Source $installerSource -Directory $destination
@@ -157,11 +176,18 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
     (Test-Path -LiteralPath (Join-Path $release 'SiriusLens.App.exe'))) {
     throw 'Expected SIRIUS LENS.exe without a legacy launcher. Rebuild LENS before signing.'
 }
-Write-Output 'STAGE: signing'
-$signatures = @(Get-ChildItem -LiteralPath $release -Recurse -File | Where-Object {
+Write-Output 'STAGE: signing-plan'
+$plan = New-ProductSigningPlan (Join-Path $LensRoot 'publish/SiriusLens')
+$inputs = @(Get-ChildItem -LiteralPath $release -Recurse -File | Where-Object {
     $_.Extension -in @('.exe', '.dll', '.pyd', '.ps1')
-} | Sort-Object FullName | ForEach-Object {
-    Invoke-ReleaseSigning -Path $_.FullName -KeyAlias $KeyAlias
+} | Sort-Object FullName)
+foreach ($file in $inputs) {
+    Add-SigningInput $plan $file.FullName $file.FullName.Substring($release.Length + 1)
+}
+Write-SigningEstimate $plan
+Write-Output 'STAGE: signing'
+$signatures = @(foreach ($file in $inputs) {
+    Invoke-PlannedSigning $plan $file.FullName $KeyAlias
 })
 Assert-ReleaseSignatureRecords -Records $signatures
 $signature = Assert-ReleaseSignature -Path $exe -RequireTimestamp
@@ -170,7 +196,7 @@ $manifestPath = Join-Path $release 'protection-manifest.json'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
 $manifest.Signed = $true
 $manifest | Add-Member -NotePropertyName SignatureVerification -NotePropertyValue @($signatures | ForEach-Object {
-    [ordered]@{ Path=$_.Path.Substring($release.Length + 1).Replace('\','/'); Status=$_.Status; CertificateThumbprint=$_.CertificateThumbprint; Timestamped=$_.Timestamped; Sha256=$_.Sha256 }
+    [ordered]@{ Path=$_.Path.Substring($release.Length + 1).Replace('\','/'); Status=$_.Status; SigningAction=$_.SigningAction; CertificateThumbprint=$_.CertificateThumbprint; Timestamped=$_.Timestamped; Sha256=$_.Sha256 }
 }) -Force
 $manifest.Kind = 'signed-validation-candidate'
 $manifest.Remaining = @($manifest.Remaining | Where-Object { $_ -ne 'signing certificate and signed artifact verification' })
