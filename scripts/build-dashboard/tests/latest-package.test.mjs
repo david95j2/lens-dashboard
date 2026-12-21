@@ -31,7 +31,7 @@ async function fixture(){
   async function job(name,content,version='1.0.3'){
     const dir=path.join(repo,'artifacts/dashboard',name);
     await mkdir(path.join(dir,'SiriusLens'),{recursive:true});
-    await writeFile(path.join(dir,'SiriusLens/SiriusLens.App.exe'),content);
+    await writeFile(path.join(dir,'SiriusLens/SIRIUS LENS.exe'),content);
     await writeFile(path.join(dir,`SIRIUS LENS ${version}.zip`),content);
     await writeFile(path.join(dir,'package.json'),'\uFEFF'+JSON.stringify({Version:version,RealUiValidated:false}));
     return dir;

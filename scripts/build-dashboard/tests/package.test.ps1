@@ -40,7 +40,7 @@ Write-Output "Unsigned validation candidate (NOT release-ready): $repository/art
 '@ | Set-Content -LiteralPath "$fakeLens/scripts/publish-protected.ps1"
 '<Project><PropertyGroup><Version>1.0.3</Version></PropertyGroup></Project>' | Set-Content -LiteralPath "$fakeLens/src/SiriusLens.App/SiriusLens.App.csproj"
 foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) { 'fixture' | Set-Content -LiteralPath "$fakeInstaller/artifacts/publish/fixture/$name" }
-'unsigned fixture' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/SiriusLens.App.exe"
+'unsigned fixture' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/SIRIUS LENS.exe"
 '{"Signed":false,"Kind":"unsigned-validation-candidate","ReleaseReady":false,"RealUiValidated":false,"Remaining":["real UI and saved-project validation","signing certificate and signed artifact verification"],"Files":[]}' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/protection-manifest.json"
 foreach ($name in @('SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) { 'fixture dll' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/$name" }
 $global:dashboardBadFile = ''
@@ -96,12 +96,25 @@ $global:dashboardUninstallerFileVersion = '1.0.2.0'
 $global:dashboardUninstallerProductVersion = '1.0.2+' + ('0' * 40)
 Assert-ZipBlocked 'binary-commit-mismatch' 'LensUnInstaller.exe is from an earlier or mismatched installer build'
 $global:dashboardUninstallerProductVersion = "1.0.2+$fixtureCommit"
+$candidatePath = Join-Path $fakeLens 'artifacts/protection/fixture/unsigned-candidate'
+$legacyPath = Join-Path $candidatePath 'SiriusLens.App.exe'
+$currentPath = Join-Path $candidatePath 'SIRIUS LENS.exe'
+Move-Item -LiteralPath $currentPath -Destination $legacyPath
+foreach ($case in 'legacy-only', 'mixed-launchers') {
+    if ($case -eq 'mixed-launchers') { Copy-Item -LiteralPath $legacyPath -Destination $currentPath }
+    $invalidOutput = Join-Path $fakeLens "artifacts/dashboard/$case"
+    $rejected = $false
+    try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $invalidOutput -KeyAlias test }
+    catch { $rejected = $_.Exception.Message -like '*Expected SIRIUS LENS.exe without a legacy launcher*' }
+    if (-not $rejected -or (Test-Path -LiteralPath "$invalidOutput/SIRIUS LENS 1.0.3.zip")) { throw "Invalid launcher accepted: $case" }
+}
+Remove-Item -LiteralPath $legacyPath
 $output = Join-Path $fakeLens 'artifacts/dashboard/success'
 & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $output -KeyAlias test
 $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'SIRIUS LENS 1.0.3.zip'))
 try {
     $names = @($zip.Entries.FullName | ForEach-Object { $_.Replace('\','/') })
-    if ($names -notcontains 'SiriusLens/SiriusLens.App.exe' -or $names -notcontains 'SiriusLens/LensUnInstaller.exe') { throw 'ZIP is missing the app or uninstaller.' }
+    if ($names -cnotcontains 'SiriusLens/SIRIUS LENS.exe' -or $names -contains 'SiriusLens/SiriusLens.App.exe' -or $names -notcontains 'SiriusLens/LensUnInstaller.exe') { throw 'ZIP is missing the app or uninstaller.' }
     $entry = $zip.Entries | Where-Object { $_.FullName.Replace('\','/') -eq 'SiriusLens/LensUnInstaller.exe' }
     $reader = [IO.StreamReader]::new($entry.Open())
     try { if ($reader.ReadToEnd() -ne (Get-Content -LiteralPath "$fakeInstaller/publish/LensUnInstaller.exe" -Raw)) { throw 'ZIP uninstaller content mismatch.' } }
@@ -110,7 +123,7 @@ try {
 $manifest = Get-Content -LiteralPath "$output/SiriusLens/protection-manifest.json" -Raw | ConvertFrom-Json
 if (-not $manifest.Signed -or $manifest.ReleaseReady -or $manifest.RealUiValidated) { throw 'Incorrect validation claims.' }
 if ($manifest.Files.Count -ne 5 -or $manifest.Files.Path -notcontains 'LensUnInstaller.exe') { throw 'Candidate file hashes not updated.' }
-if ($manifest.SignatureVerification.Count -ne 5 -or $manifest.SignatureVerification.Path -notcontains 'SiriusLens.Algorithms.Native.dll') { throw 'DLL signature coverage missing.' }
+if ($manifest.SignatureVerification.Count -ne 5 -or $manifest.SignatureVerification.Path -cnotcontains 'SIRIUS LENS.exe' -or $manifest.SignatureVerification.Path -notcontains 'SiriusLens.Algorithms.Native.dll') { throw 'DLL signature coverage missing.' }
 $original = Get-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/protection-manifest.json" -Raw | ConvertFrom-Json
 if ($original.Signed) { throw 'Original candidate was modified.' }
 $global:dashboardTestSignatureStatus='NotSigned'
@@ -120,7 +133,7 @@ try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller
 if (-not $failed -or (Test-Path -LiteralPath "$badOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Invalid signature was packaged.' }
 if (Test-Path -LiteralPath "$badOutput/SiriusLens") { throw 'Failed signing left duplicated binaries.' }
 $global:dashboardTestSignatureStatus='Valid'
-foreach ($failure in @('SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) {
+foreach ($failure in @('SIRIUS LENS.exe','SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) {
     $global:dashboardBadFile=$failure
     $failureOutput=Join-Path $fakeLens ('artifacts/dashboard/failure-'+$failure)
     $failed=$false

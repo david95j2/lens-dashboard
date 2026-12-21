@@ -140,7 +140,11 @@ Assert-InstallerExecutableVersion -Source $installerSource -File $uninstaller
 if ((Get-FileHash -LiteralPath $uninstaller).Hash -ne $uninstallerHash) {
     throw 'Bundled LensUnInstaller.exe does not match the published installer.'
 }
-$exe = Join-Path $release 'SiriusLens.App.exe'
+$exe = Join-Path $release 'SIRIUS LENS.exe'
+if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
+    (Test-Path -LiteralPath (Join-Path $release 'SiriusLens.App.exe'))) {
+    throw 'Expected SIRIUS LENS.exe without a legacy launcher. Rebuild LENS before signing.'
+}
 Write-Output 'STAGE: signing'
 $signatures = @(Get-ChildItem -LiteralPath $release -Recurse -File | Where-Object {
     $_.Extension -in @('.exe', '.dll', '.pyd', '.ps1')
@@ -177,7 +181,8 @@ $zipStarted = $true
 $archive = [IO.Compression.ZipFile]::OpenRead($zip)
 try {
     $entries = @($archive.Entries.FullName | ForEach-Object { $_.Replace('\','/') })
-    if (-not ($entries -contains 'SiriusLens/SiriusLens.App.exe') -or
+    if (-not ($entries -ccontains 'SiriusLens/SIRIUS LENS.exe') -or
+        ($entries -contains 'SiriusLens/SiriusLens.App.exe') -or
         -not ($entries -contains 'SiriusLens/LensUnInstaller.exe') -or
         @($entries | Where-Object { -not $_.StartsWith('SiriusLens/') }).Count -gt 0) { throw 'Invalid ZIP root layout.' }
     $entryByName = @{}
