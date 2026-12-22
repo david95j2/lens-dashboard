@@ -82,6 +82,10 @@ function Get-Command {
 }
 function Get-AuthenticodeSignature {
     param($LiteralPath)
+    # The fixture replaces signature results, but the underlying command must still be available.
+    if ($PSVersionTable.PSEdition -eq 'Desktop') {
+        $null = Microsoft.PowerShell.Core\Get-Command Get-AuthenticodeSignature -ListImported -CommandType Cmdlet -ErrorAction Stop
+    }
     $name=[IO.Path]::GetFileName($LiteralPath)
     $status=$global:dashboardTestSignatureStatus
     if ($global:dashboardSimulateSigning -and $name -ne 'LensUnInstaller.exe') {

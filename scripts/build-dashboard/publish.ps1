@@ -9,6 +9,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+# The dashboard reads redirected output as UTF-8, including Windows PowerShell errors.
+if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+# A launcher can put PowerShell 7 modules first in PSModulePath. Load the
+# matching Windows PowerShell modules before any automatic module discovery.
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    foreach ($module in 'Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Security') {
+        Import-Module "$PSHOME\Modules\$module\$module.psd1" -Scope Local -ErrorAction Stop
+    }
+}
 $signingScript = Join-Path $PSScriptRoot 'signing.ps1'
 . $signingScript
 $OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
