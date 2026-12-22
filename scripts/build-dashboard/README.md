@@ -26,7 +26,12 @@
 
 - LENS: `scripts/publish-protected.ps1` → 결과 복사 → `smctl sign --dynamic-auth` → Authenticode 검증 → ZIP 생성. 인스톨러 빌드는 별도로 실행합니다.
 - 진행 중인 작업과 빌드 기록에 신규 서명 예상 횟수, 캐시 및 이전 배포본 재사용, 중복, 기존 서명 건수를 표시합니다. 파일별 신규 서명 요청 예상치이며 계정 차감 내역이나 잔여량은 조회하지 않습니다. 기존처럼 빌드는 자동으로 진행됩니다.
-- LENS는 서명 전에 전체 파일을 확인합니다. Installer는 서명한 제거 프로그램을 설치 프로그램에 내장하므로 처음에는 0~2회로 표시하고 두 파일이 생성되는 순서에 따라 범위를 좁힙니다.
+- LENS는 본체 5종과 AI 7종의 총 18개 파일을 확인합니다. 하나라도 누락되거나 비어 있으면 서명 전에 중단합니다.
+  - 배포 폴더 최상위에는 `SIRIUS LENS.exe`, `SiriusLens.App.dll`, `SiriusLens.Infrastructure.dll`, `SiriusLens.Algorithms.dll`, `SiriusLens.Algorithms.Native.dll`, `Sirius.Detector.dll`이 필요합니다.
+  - `ai-detector/AmperePlus`와 `ai-detector/Turing`에는 각각 `Sirius.Detector.Native.dll`, `opencv_calib3d4110.dll`, `opencv_core4110.dll`, `opencv_features2d4110.dll`, `opencv_flann4110.dll`, `opencv_ximgproc4110.dll`이 필요합니다.
+- 두 GPU 폴더의 DLL 6쌍이 동일하면 신규 서명은 캐시 상태에 따라 0~12회입니다. 파일 내용이 다른 쌍은 별도로 계산합니다. 두 폴더 모두 서명과 ZIP 내부 해시를 확인합니다.
+- `SiriusLens.Core.dll`과 그 밖의 파일은 기존 서명 상태 그대로 패키징합니다. 지정한 경로 밖에 있는 동명 파일은 서명하지 않습니다. 기존 서명이 손상되면 중단합니다. 미서명 파일은 배포 전 Smart App Control 환경에서 실행을 확인하세요.
+- Installer는 서명한 제거 프로그램을 설치 프로그램에 내장하므로 처음에는 0~2회로 표시하고 두 파일이 생성되는 순서에 따라 범위를 좁힙니다. LENS에 포함하는 제거 프로그램은 기존 버전·커밋과 서명을 검증하고 그대로 복사합니다.
 - 로컬 `settings.json`의 `signingCertificateThumbprint`에 사용하는 코드 서명 인증서의 공개 지문을 설정하면 해당 인증서와 키 별칭별로 `artifacts/signing-cache`를 사용합니다. 인증서 교체 시 지문도 갱신하세요. 비어 있으면 영구 캐시와 이전 배포본 재사용이 꺼지며 빌드 내 중복은 계속 제거합니다.
 - DLL·EXE·PYD는 서명 전 SHA-256과 확장자로 구분합니다. 캐시가 없으면 같은 제품의 최신 publish에서 동일한 파일을 확인합니다. 원본 PE 내용과 서명에 따른 체크섬·인증서 영역 외의 바이트가 일치하고 서명, 인증서 지문, 타임스탬프가 확인된 경우만 재사용합니다. 캐시가 손상되면 재서명하지 않고 중단합니다. 신뢰할 수 있는 원본을 확인한 후 오류에 나온 캐시 파일만 격리하고 재시도하세요.
 - 인스톨러 버전 업그레이드는 설정과 설치·제거 프로젝트에 같은 버전을 반영합니다. 이어서 Installer 빌드와 LENS 빌드를 순서대로 실행하세요. LENS ZIP의 `SiriusLens/` 폴더에는 최신 Installer 빌드에서 생성한 서명된 제거 EXE가 포함됩니다. 설치·제거 EXE의 버전이나 빌드 커밋이 인스톨러 소스와 다르면 ZIP 생성을 중단합니다.

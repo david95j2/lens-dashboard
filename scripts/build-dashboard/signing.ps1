@@ -30,7 +30,7 @@ function Invoke-DirectReleaseSigning {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$KeyAlias,
           [switch]$VerifyOnly, [switch]$RequireTimestamp)
     $before = Get-AuthenticodeSignature -LiteralPath $Path
-    $owned = [IO.Path]::GetFileName($Path) -match '^(SiriusLens\.|LensInstaller\.exe$|LensUnInstaller\.exe$)'
+    $owned = [IO.Path]::GetFileName($Path) -match '^(SiriusLens\.|SIRIUS LENS\.exe$|LensInstaller\.exe$|LensUnInstaller\.exe$)'
     $signedNow = $false
     if ($before.Status -eq 'NotSigned') {
         if ($VerifyOnly) { throw "Expected an existing valid signature: $Path" }

@@ -44,12 +44,37 @@ $lensProject | Set-Content -LiteralPath $lensProjectPath
 foreach ($name in @('LensInstaller.exe','LensUnInstaller.exe')) { 'fixture' | Set-Content -LiteralPath "$fakeInstaller/artifacts/publish/fixture/$name" }
 'unsigned fixture' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/SIRIUS LENS.exe"
 '{"Signed":false,"Kind":"unsigned-validation-candidate","ReleaseReady":false,"RealUiValidated":false,"Remaining":["real UI and saved-project validation","signing certificate and signed artifact verification"],"Files":[]}' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/protection-manifest.json"
-foreach ($name in @('SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) { 'fixture dll' | Set-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/$name" }
+$candidatePath = Join-Path $fakeLens 'artifacts/protection/fixture/unsigned-candidate'
+$required = @('SIRIUS LENS.exe','SiriusLens.App.dll','SiriusLens.Infrastructure.dll','SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll')
+$required += 'Sirius.Detector.dll'
+$runtime = @('Sirius.Detector.Native.dll','opencv_calib3d4110.dll','opencv_core4110.dll',
+             'opencv_features2d4110.dll','opencv_flann4110.dll','opencv_ximgproc4110.dll')
+$ampere = @($runtime | ForEach-Object { "ai-detector/AmperePlus/$_" })
+$turing = @($runtime | ForEach-Object { "ai-detector/Turing/$_" })
+$unique = $required + $ampere
+$required = $unique + $turing
+$excluded = @('SiriusLens.Core.dll','Vendor.dll','Extra.exe','Plugin.pyd','Tool.ps1','sub/SiriusLens.App.dll',
+              'sub/Sirius.Detector.dll','opencv_core4110.dll','ai-detector/Turing/opencv_video4110.dll',
+              'ai-detector/AmperePlus/opencv_imgproc4110.dll','ai-detector/AmperePlus/engine.trt')
+foreach ($name in ($required + $excluded)) {
+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName("$candidatePath/$name"))
+    "fixture $name" | Set-Content -LiteralPath "$candidatePath/$name"
+}
+foreach ($dll in $runtime) {
+    Copy-Item -LiteralPath "$candidatePath/ai-detector/AmperePlus/$dll" -Destination "$candidatePath/ai-detector/Turing/$dll" -Force
+}
+$global:dashboardSignCalls = @()
+$global:dashboardSimulateSigning = $false
 $global:dashboardBadFile = ''
 $global:dashboardMissingTimestamp = ''
 $global:dashboardTestSignatureStatus = 'Valid'
 function smctl { throw 'Bare smctl must not be invoked.' }
-function Test-SigningTool { $global:LASTEXITCODE = 0 }
+function Test-SigningTool {
+    $file = $args[[Array]::IndexOf($args, '--input') + 1]
+    $global:dashboardSignCalls += $file
+    if ($global:dashboardSimulateSigning) { Add-Content -LiteralPath $file -Value 'fixture-signed' }
+    $global:LASTEXITCODE = 0
+}
 function Get-Command {
     param($Name, $CommandType, $ErrorAction)
     if ($Name -ne 'smctl.exe' -or $CommandType -ne 'Application') { throw 'Signing must resolve the real executable.' }
@@ -58,8 +83,12 @@ function Get-Command {
 function Get-AuthenticodeSignature {
     param($LiteralPath)
     $name=[IO.Path]::GetFileName($LiteralPath)
+    $status=$global:dashboardTestSignatureStatus
+    if ($global:dashboardSimulateSigning -and $name -ne 'LensUnInstaller.exe') {
+        $status=if ((Get-Content -LiteralPath $LiteralPath -Raw) -match 'fixture-signed') { 'Valid' } else { 'NotSigned' }
+    }
     [pscustomobject]@{
-        Status=if($name -eq $global:dashboardBadFile){'HashMismatch'}else{$global:dashboardTestSignatureStatus}
+        Status=if($global:dashboardBadFile -and $LiteralPath.Replace('\','/').EndsWith("/SiriusLens/$global:dashboardBadFile")){'HashMismatch'}else{$status}
         SignerCertificate=[pscustomobject]@{Thumbprint='fixture'}
         TimeStamperCertificate=if($name -eq $global:dashboardMissingTimestamp){$null}else{[pscustomobject]@{Thumbprint='timestamp'}}
     }
@@ -108,7 +137,6 @@ $global:dashboardUninstallerFileVersion = '1.0.2.0'
 $global:dashboardUninstallerProductVersion = '1.0.2+' + ('0' * 40)
 Assert-ZipBlocked 'binary-commit-mismatch' 'LensUnInstaller.exe is from an earlier or mismatched installer build'
 $global:dashboardUninstallerProductVersion = "1.0.2+$fixtureCommit"
-$candidatePath = Join-Path $fakeLens 'artifacts/protection/fixture/unsigned-candidate'
 $legacyPath = Join-Path $candidatePath 'SiriusLens.App.exe'
 $currentPath = Join-Path $candidatePath 'SIRIUS LENS.exe'
 Move-Item -LiteralPath $currentPath -Destination $legacyPath
@@ -134,8 +162,74 @@ try {
 } finally { $zip.Dispose() }
 $manifest = Get-Content -LiteralPath "$output/SiriusLens/protection-manifest.json" -Raw | ConvertFrom-Json
 if (-not $manifest.Signed -or $manifest.ReleaseReady -or $manifest.RealUiValidated) { throw 'Incorrect validation claims.' }
-if ($manifest.Files.Count -ne 5 -or $manifest.Files.Path -notcontains 'LensUnInstaller.exe') { throw 'Candidate file hashes not updated.' }
-if ($manifest.SignatureVerification.Count -ne 5 -or $manifest.SignatureVerification.Path -cnotcontains 'SIRIUS LENS.exe' -or $manifest.SignatureVerification.Path -notcontains 'SiriusLens.Algorithms.Native.dll') { throw 'DLL signature coverage missing.' }
+if ($manifest.Files.Count -ne ($required.Count + $excluded.Count + 1) -or $manifest.Files.Path -notcontains 'LensUnInstaller.exe') { throw 'Candidate file hashes not updated.' }
+if ((Compare-Object $required $manifest.SignatureVerification.Path) -or $global:dashboardSignCalls.Count) { throw 'Unexpected LENS signature coverage.' }
+
+# Exercise the real ZIP path with no signing executable or credentials.
+$global:dashboardSimulateSigning=$true
+foreach ($relative in 'SiriusLens.App.dll','Sirius.Detector.dll',$ampere[0],$turing[2]) {
+    $inputPath="$candidatePath/$relative"
+    $savedBytes=[IO.File]::ReadAllBytes($inputPath)
+    foreach ($case in 'missing','empty') {
+        if ($case -eq 'missing') { Remove-Item -LiteralPath $inputPath } else { [IO.File]::WriteAllBytes($inputPath, [byte[]]@()) }
+        $blockedOutput=Join-Path $fakeLens ("artifacts/dashboard/input-$case-" + [Array]::IndexOf($required,$relative))
+        $rejected=$false
+        try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $blockedOutput -KeyAlias test }
+        catch {
+            if ($_.Exception.Message -notlike "*Missing or empty required LENS signing input: $relative*") { throw }
+            $rejected=$true
+        }
+        if (!$rejected -or $global:dashboardSignCalls.Count -or (Test-Path "$blockedOutput/SIRIUS LENS 1.0.3.zip")) { throw "Invalid signing input accepted: $case $relative" }
+    }
+    [IO.File]::WriteAllBytes($inputPath, $savedBytes)
+}
+foreach ($case in 'sharedGpu','differentGpu','duplicate') {
+    $global:dashboardSignCalls=@()
+    $dest=Join-Path $fakeLens "artifacts/dashboard/sign-$case"
+    $expected=$unique
+    $estimate='SIGNING_PLAN: 12 0 0 0 6 0'
+    if ($case -eq 'differentGpu') {
+        'different native build' | Set-Content -LiteralPath "$candidatePath/$($turing[0])"
+        $expected=$unique + $turing[0]
+        $estimate='SIGNING_PLAN: 13 0 0 0 5 0'
+    } elseif ($case -eq 'duplicate') {
+        Copy-Item -LiteralPath "$candidatePath/$($ampere[0])" -Destination "$candidatePath/$($turing[0])" -Force
+        Copy-Item -LiteralPath "$candidatePath/SiriusLens.Algorithms.dll" -Destination "$candidatePath/SiriusLens.Algorithms.Native.dll" -Force
+        $expected=@($unique | Where-Object { $_ -ne 'SiriusLens.Algorithms.Native.dll' })
+        $estimate='SIGNING_PLAN: 11 0 0 0 7 0'
+    }
+    $lines=@(& $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $dest -KeyAlias test 6>&1 | ForEach-Object { "$_" })
+    $paths=@($expected | ForEach-Object { [IO.Path]::GetFullPath("$dest/SiriusLens/$_") })
+    if ($lines -notcontains $estimate -or (Compare-Object $paths $global:dashboardSignCalls)) { throw "Wrong signing plan or calls: $case" }
+    $records=(Get-Content -LiteralPath "$dest/SiriusLens/protection-manifest.json" -Raw | ConvertFrom-Json).SignatureVerification
+    if (Compare-Object $required $records.Path) { throw "Incomplete signature manifest: $case" }
+    for ($i=0; $i -lt $runtime.Count; $i++) {
+        $a=$records | Where-Object Path -eq $ampere[$i]
+        $t=$records | Where-Object Path -eq $turing[$i]
+        $shared=($case -ne 'differentGpu' -or $i -ne 0)
+        if (($t.SigningAction -eq 'duplicate') -ne $shared -or ($a.Sha256 -eq $t.Sha256) -ne $shared) {
+            throw "Incorrect GPU reuse for $($runtime[$i]): $case"
+        }
+    }
+    Write-Host "PASS: $case $estimate"
+    $archive=[IO.Compression.ZipFile]::OpenRead("$dest/SIRIUS LENS 1.0.3.zip")
+    try {
+        foreach ($relative in $excluded) {
+            $entry=$archive.Entries | Where-Object { $_.FullName.Replace('\','/') -ceq "SiriusLens/$relative" }
+            if (!$entry) { throw "Excluded input missing from ZIP: $relative" }
+            $buffer=[IO.MemoryStream]::new()
+            $stream=$entry.Open()
+            try {
+                $stream.CopyTo($buffer)
+                $originalBytes=[IO.File]::ReadAllBytes("$candidatePath/$relative")
+                if (![Linq.Enumerable]::SequenceEqual($originalBytes, $buffer.ToArray())) {
+                    throw "Excluded input changed in ZIP: $relative"
+                }
+            } finally { $stream.Dispose(); $buffer.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+}
+$global:dashboardSimulateSigning=$false
 $original = Get-Content -LiteralPath "$fakeLens/artifacts/protection/fixture/unsigned-candidate/protection-manifest.json" -Raw | ConvertFrom-Json
 if ($original.Signed) { throw 'Original candidate was modified.' }
 $global:dashboardTestSignatureStatus='NotSigned'
@@ -145,11 +239,15 @@ try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller
 if (-not $failed -or (Test-Path -LiteralPath "$badOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Invalid signature was packaged.' }
 if (Test-Path -LiteralPath "$badOutput/SiriusLens") { throw 'Failed signing left duplicated binaries.' }
 $global:dashboardTestSignatureStatus='Valid'
-foreach ($failure in @('SIRIUS LENS.exe','SiriusLens.Algorithms.dll','SiriusLens.Algorithms.Native.dll','Vendor.dll')) {
+$invalidInputs=$required + @('SiriusLens.Core.dll','Vendor.dll')
+foreach ($failure in $invalidInputs) {
     $global:dashboardBadFile=$failure
-    $failureOutput=Join-Path $fakeLens ('artifacts/dashboard/failure-'+$failure)
+    $failureOutput=Join-Path $fakeLens ('artifacts/dashboard/failure-'+[Array]::IndexOf($invalidInputs,$failure))
     $failed=$false
-    try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $failureOutput -KeyAlias test } catch { $failed=$true }
+    try { & $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $failureOutput -KeyAlias test } catch {
+        if ($_.Exception.Message -notlike 'Existing signature invalid:*') { throw }
+        $failed=$true
+    }
     if (-not $failed -or (Test-Path "$failureOutput/SIRIUS LENS 1.0.3.zip")) { throw 'Invalid DLL was packaged.' }
 }
 $global:dashboardBadFile=''; $global:dashboardMissingTimestamp='SiriusLens.Algorithms.dll'

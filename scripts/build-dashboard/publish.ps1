@@ -178,9 +178,31 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
 }
 Write-Output 'STAGE: signing-plan'
 $plan = New-ProductSigningPlan (Join-Path $LensRoot 'publish/SiriusLens')
-$inputs = @(Get-ChildItem -LiteralPath $release -Recurse -File | Where-Object {
-    $_.Extension -in @('.exe', '.dll', '.pyd', '.ps1')
-} | Sort-Object FullName)
+# Keep both runtime paths in the plan. The cache deduplicates identical unsigned bytes.
+$requiredPaths = @('SIRIUS LENS.exe', 'SiriusLens.App.dll', 'SiriusLens.Infrastructure.dll',
+                   'SiriusLens.Algorithms.dll', 'SiriusLens.Algorithms.Native.dll', 'Sirius.Detector.dll')
+$runtimeDlls = @('Sirius.Detector.Native.dll', 'opencv_calib3d4110.dll', 'opencv_core4110.dll',
+                 'opencv_features2d4110.dll', 'opencv_flann4110.dll', 'opencv_ximgproc4110.dll')
+foreach ($gpu in 'AmperePlus', 'Turing') {
+    foreach ($dll in $runtimeDlls) { $requiredPaths += "ai-detector/$gpu/$dll" }
+}
+$inputs = @(foreach ($name in $requiredPaths) {
+    $path = Join-Path $release $name
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Get-Item -LiteralPath $path).Length -eq 0) {
+        throw "Missing or empty required LENS signing input: $name"
+    }
+    Get-Item -LiteralPath $path
+})
+# Preserve non-targets byte-for-byte, while still rejecting broken signatures before signing.
+$preserved = @(foreach ($file in Get-ChildItem -LiteralPath $release -Recurse -File) {
+    if ($file.FullName -in $inputs.FullName -or $file.Extension -notin @('.exe', '.dll', '.pyd', '.ps1')) { continue }
+    $status = (Get-AuthenticodeSignature -LiteralPath $file.FullName).Status
+    if ($status -notin @('Valid', 'NotSigned')) {
+        throw "Existing signature invalid: $($file.FullName) ($status). Publication stopped."
+    }
+    $hash = if ($file.FullName -eq $uninstaller) { $uninstallerHash } else { (Get-FileHash -LiteralPath $file.FullName).Hash }
+    [pscustomobject]@{ Path=$file.FullName; Sha256=$hash }
+})
 foreach ($file in $inputs) {
     Add-SigningInput $plan $file.FullName $file.FullName.Substring($release.Length + 1)
 }
@@ -230,15 +252,15 @@ try {
         if ($entryByName.ContainsKey($normalized)) { throw "Duplicate ZIP entry: $normalized" }
         $entryByName[$normalized] = $zipEntry
     }
-    foreach ($record in $signatures) {
+    foreach ($record in ($signatures + $preserved)) {
         $relative = $record.Path.Substring($release.Length + 1).Replace('\','/')
         $entry = $entryByName["SiriusLens/$relative"]
-        if (-not $entry) { throw "Signed binary missing from ZIP: $relative" }
+        if (-not $entry) { throw "Binary missing from ZIP: $relative" }
         $stream = $entry.Open()
         $sha = [Security.Cryptography.SHA256]::Create()
         try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','') }
         finally { $stream.Dispose(); $sha.Dispose() }
-        if ($hash -ne $record.Sha256) { throw "ZIP binary differs from verified signature: $relative" }
+        if ($hash -ne $record.Sha256) { throw "ZIP binary differs from verified file: $relative" }
     }
 } finally { $archive.Dispose() }
 [ordered]@{ Product='LENS'; Version=$version; SourceCandidate=$candidate; SignedExe=$exe;
