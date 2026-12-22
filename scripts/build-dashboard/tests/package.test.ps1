@@ -171,6 +171,15 @@ if ((Compare-Object $required $manifest.SignatureVerification.Path) -or $global:
 
 # Exercise the real ZIP path with no signing executable or credentials.
 $global:dashboardSimulateSigning=$true
+$estimateDir=Join-Path $fakeLens 'artifacts/dashboard/estimate-only'
+& $publish -Product lens -LensRoot $fakeLens -InstallerRoot $fakeInstaller -OutputRoot $estimateDir -KeyAlias test -EstimateOnly
+$estimateReport=Get-Content -LiteralPath "$estimateDir/estimate.json" -Raw | ConvertFrom-Json
+if ($estimateReport.Counts.new -ne 12 -or $estimateReport.Counts.duplicate -ne 6 -or
+    $global:dashboardSignCalls.Count -or (Test-Path "$estimateDir/SiriusLens") -or
+    (Test-Path "$estimateDir/package.json") -or (Test-Path "$estimateDir/*.zip")) {
+    throw 'EstimateOnly must stop before signing, packaging or publishing.'
+}
+Write-Host 'PASS: EstimateOnly produced an estimate without signing or publishing.'
 foreach ($relative in 'SiriusLens.App.dll','Sirius.Detector.dll',$ampere[0],$turing[2]) {
     $inputPath="$candidatePath/$relative"
     $savedBytes=[IO.File]::ReadAllBytes($inputPath)

@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$InstallerRoot,
     [Parameter(Mandatory)][string]$OutputRoot,
     [Parameter(Mandatory)][string]$KeyAlias,
-    [string]$WorkRoot
+    [string]$WorkRoot,
+    [switch]$EstimateOnly
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -100,6 +101,7 @@ function New-ProductSigningPlan([string]$PreviousRoot) {
 }
 
 if ($Product -eq 'installer') {
+    if ($EstimateOnly) { throw 'EstimateOnly is supported only for LENS.' }
     $InstallerSigningSession = @{
         Plan = New-ProductSigningPlan (Join-Path $InstallerRoot 'publish')
         InstallerName = "SIRIUS LENS Installer $($installerSource.Version).exe"
@@ -150,7 +152,20 @@ $uninstallerHash = (Get-FileHash -LiteralPath $uninstallerSource).Hash
 $null = Assert-ReleaseSignature -Path $uninstallerSource -RequireTimestamp
 Write-Output 'STAGE: protected-build'
 $candidate = $null
-& (Join-Path $LensRoot 'scripts/publish-protected.ps1') | ForEach-Object {
+. (Join-Path $PSScriptRoot 'protected-modules.ps1')
+$plan = New-ProductSigningPlan (Join-Path $LensRoot 'publish/SiriusLens')
+$plan.EstimateOnly = $EstimateOnly.IsPresent
+$modules = @{}
+$protectedBuild = Join-Path $LensRoot 'scripts/publish-protected.ps1'
+$options = @{}
+if ($plan.Directory -and (Get-Command $protectedBuild).Parameters.ContainsKey('PrepareProtectedModules')) {
+    $moduleSnapshot = Get-ModuleSnapshot $LensRoot
+    $options.PrepareProtectedModules = {
+        param($StagePath,$ToolDirectory)
+        Select-ProtectedModules $plan $modules $LensRoot $StagePath $ToolDirectory
+    }
+}
+& $protectedBuild @options | ForEach-Object {
     Write-Output $_
     if ("$_" -match '^Unsigned validation candidate \(NOT release-ready\): (.+)$') { $script:candidate = $Matches[1].Trim() }
 }
@@ -186,7 +201,6 @@ if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or
     throw 'Expected SIRIUS LENS.exe without a legacy launcher. Rebuild LENS before signing.'
 }
 Write-Output 'STAGE: signing-plan'
-$plan = New-ProductSigningPlan (Join-Path $LensRoot 'publish/SiriusLens')
 # Keep both runtime paths in the plan. The cache deduplicates identical unsigned bytes.
 $requiredPaths = @('SIRIUS LENS.exe', 'SiriusLens.App.dll', 'SiriusLens.Infrastructure.dll',
                    'SiriusLens.Algorithms.dll', 'SiriusLens.Algorithms.Native.dll', 'Sirius.Detector.dll')
@@ -213,9 +227,21 @@ $preserved = @(foreach ($file in Get-ChildItem -LiteralPath $release -Recurse -F
     [pscustomobject]@{ Path=$file.FullName; Sha256=$hash }
 })
 foreach ($file in $inputs) {
-    Add-SigningInput $plan $file.FullName $file.FullName.Substring($release.Length + 1)
+    $relative = $file.FullName.Substring($release.Length + 1)
+    Add-SigningInput $plan $file.FullName $relative -Module $modules[$relative]
+}
+if ($options.Count -and ($modules.Count -ne 3 -or $moduleSnapshot -ne (Get-ModuleSnapshot $LensRoot))) {
+    throw 'Protected module inputs changed during build. Rebuild before signing.'
 }
 Write-SigningEstimate $plan
+if ($EstimateOnly) {
+    $actions = foreach ($file in $inputs) {
+        [ordered]@{ Path=$file.FullName.Substring($release.Length + 1); Action=$plan.Items[$file.FullName].Action }
+    }
+    [ordered]@{ Counts=$plan.Counts; Actions=$actions; Modules=$modules; Candidate=$candidate } |
+        ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $OutputRoot 'estimate.json') -Encoding utf8
+    return
+}
 Write-Output 'STAGE: signing'
 $signatures = @(foreach ($file in $inputs) {
     Invoke-PlannedSigning $plan $file.FullName $KeyAlias
@@ -276,6 +302,10 @@ try {
     CertificateThumbprint=$signature.SignerCertificate.Thumbprint; Signatures=$manifest.SignatureVerification; Zip=$zip; Sha256=(Get-FileHash -LiteralPath $zip).Hash;
     RealUiValidated=$false; CreatedAt=(Get-Date).ToUniversalTime().ToString('o')
 } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $OutputRoot 'package.json') -Encoding utf8
+foreach ($name in $modules.Keys) {
+    $item = $plan.Items[(Join-Path $release $name)]
+    if ($item.Action -eq 'new') { Save-ProtectedModuleRecord $plan $modules[$name] $item.SignedHash }
+}
 $packageCompleted = $true
 Write-Output "RESULT: $zip"
 } finally {

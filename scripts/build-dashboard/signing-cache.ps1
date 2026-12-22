@@ -71,13 +71,21 @@ function Save-SigningCacheEntry {
 }
 
 function Add-SigningInput {
-    param($Plan, [string]$Path, [string]$RelativePath)
+    param($Plan, [string]$Path, [string]$RelativePath, [hashtable]$Module)
     $hash = (Get-FileHash -LiteralPath $Path).Hash
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
     $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
     $key = "$hash$ext"
     $item = @{ Raw=$hash; Action='new'; Source=$null; SignedHash=$null; Cache=$null }
-    if ($sig.Status -eq 'Valid') {
+    if ($Module) {
+        # Never fall back to the raw PE cache on a changed or unproven module recipe.
+        if ($Module.SignedHash) {
+            if ($hash -ne $Module.SignedHash -or $sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
+                $sig.SignerCertificate.Thumbprint -ne $Plan.Thumbprint) { throw "Protected module changed: $Path" }
+            $item.SignedHash=$hash
+            $item.Action='previous'
+        } elseif ($sig.Status -ne 'NotSigned') { throw "Unexpected signed module: $Path" }
+    } elseif ($sig.Status -eq 'Valid') {
         $item.Action='existing'
     } elseif ($sig.Status -ne 'NotSigned') {
         throw "Existing signature invalid: $Path ($($sig.Status)). Publication stopped."
@@ -99,9 +107,9 @@ function Add-SigningInput {
                 if ($prior.Status -eq 'Valid' -and $prior.TimeStamperCertificate -and
                     $prior.SignerCertificate.Thumbprint -eq $Plan.Thumbprint -and
                     (Test-SignedPeCopy $Path $candidate $hash)) {
-                    if (!$cached) { Save-SigningCacheEntry $item.Cache $candidate $signedHash }
+                    if (!$cached -and !$Plan['EstimateOnly']) { Save-SigningCacheEntry $item.Cache $candidate $signedHash }
                     $item.Action=if ($cached) { 'cache' } else { 'previous' }
-                    $item.Source=$item.Cache
+                    $item.Source=if ($Plan['EstimateOnly']) { $candidate } else { $item.Cache }
                     $item.SignedHash=$signedHash
                 } elseif ($cached) {
                     throw "Invalid signed cache entry: $candidate. No automatic re-signing."

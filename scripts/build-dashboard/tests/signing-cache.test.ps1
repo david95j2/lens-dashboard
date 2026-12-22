@@ -78,6 +78,41 @@ New-Fixture $entry 3
 Add-FixtureSignature $entry
 Assert-Blocked { Add-SigningInput (New-FixturePlan) $one 'one.dll' } 'Invalid signed cache entry'
 
+# A matching recipe can reuse a complete signed module even when the new build has different bytes.
+. (Join-Path $dashboard 'protected-modules.ps1')
+$module=@{ InputKey='c'*64; SignedHash=$null }
+$prior="$root/old/mod.dll"
+$target="$root/work/mod.dll"
+New-Fixture $prior 9
+Add-FixtureSignature $prior
+New-Fixture $target 1
+$plan=New-FixturePlan
+$before=(Get-FileHash $prior).Hash
+Save-ProtectedModuleRecord $plan $module $before
+Save-ProtectedModuleRecord $plan $module $before
+Restore-ProtectedModule $plan $module 'mod.dll' "$root/work"
+Add-SigningInput $plan $target 'mod.dll' -Module $module
+$hit=Invoke-PlannedSigning $plan $target fixture
+if ($hit.SignedNow -or $hit.SigningAction -ne 'previous' -or $hit.Sha256 -ne $before) {throw 'Signed module not reused'}
+New-Fixture $target 2
+Assert-Blocked { Add-SigningInput (New-FixturePlan) $target 'mod.dll' -Module $module } 'Protected module changed'
+$module.SignedHash=$null
+$script:timestamp=$false
+Assert-Blocked { Restore-ProtectedModule $plan $module 'mod.dll' "$root/work" } 'Trusted timestamp missing'
+$script:timestamp=$true
+$plan.Thumbprint='B'*40
+Assert-Blocked { Restore-ProtectedModule $plan $module 'mod.dll' "$root/work" } 'Unexpected module signer'
+$plan=New-FixturePlan
+New-Fixture $prior 3
+Add-FixtureSignature $prior
+Restore-ProtectedModule $plan $module 'mod.dll' "$root/work"
+if ($module.SignedHash) {throw 'Wrong previous file accepted'}
+$module.InputKey='d'*64
+Restore-ProtectedModule $plan $module 'mod.dll' "$root/work"
+Add-SigningInput $plan $target 'mod.dll' -Module $module
+if ($plan.Counts.new -ne 1 -or $script:calls -ne 1) {throw 'Changed inputs did not force new signing'}
+Write-Output 'PASS: protected module reuse, recipe changes, signer, timestamp and replacement checks.'
+
 # Both installer calls run through the shared entry point, not a separate signing path.
 $InstallerSigningSession=@{Plan=New-FixturePlan; InstallerName='SIRIUS LENS Installer 1.0.2.exe'}
 foreach ($name in 'LensUnInstaller.exe','LensInstaller.exe') {
